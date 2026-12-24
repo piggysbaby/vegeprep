@@ -119,26 +119,35 @@ export default function PlanScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Editorial Masthead */}
-        <View style={styles.headerRow}>
-          <View>
-            <View style={styles.brandRow}>
-              <Leaf size={16} color={colors.sage} />
-              <Text style={styles.brandKicker}>VEGEPREP · 100% VEGETARIAN</Text>
+        <FadeSlideIn delay={0} distance={10}>
+          <View style={styles.headerRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 }}>
+              <Image
+                source={require('../../assets/icon.png')}
+                style={styles.brandAvatar}
+                accessibilityLabel="vegeprep logo"
+              />
+              <View style={{ flex: 1 }}>
+                <View style={styles.brandRow}>
+                  <Leaf size={14} color={colors.sage} />
+                  <Text style={styles.brandKicker}>VEGEPREP · 100% VEGETARIAN</Text>
+                </View>
+                <Text style={styles.pageTitle}>This Week’s Menu</Text>
+              </View>
             </View>
-            <Text style={styles.pageTitle}>This Week’s Menu</Text>
+            <EditorialButton
+              label="Shuffle"
+              variant="secondary"
+              compact
+              icon={<Shuffle size={14} color={colors.sage} />}
+              onPress={() => {
+                triggerSuccessHaptic();
+                regenerateWeeklyPlan(true);
+                showToast('Fresh high-variety week generated · Coles groceries updated');
+              }}
+            />
           </View>
-          <EditorialButton
-            label="Shuffle"
-            variant="secondary"
-            compact
-            icon={<Shuffle size={14} color={colors.sage} />}
-            onPress={() => {
-              triggerSuccessHaptic();
-              regenerateWeeklyPlan(true);
-              showToast('Fresh high-variety week generated · Coles groceries updated');
-            }}
-          />
-        </View>
+        </FadeSlideIn>
 
         {/* Friendly Quick-Start Guide for first-time clarity */}
         {!hasDismissedGuide ? (
@@ -629,6 +638,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
+  },
+  brandAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
+    borderWidth: 1.5,
+    borderColor: colors.sageSoft,
   },
   brandRow: {
     flexDirection: 'row',

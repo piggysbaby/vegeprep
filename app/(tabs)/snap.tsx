@@ -24,6 +24,7 @@ import {
   Leaf,
   Plus,
   RefreshCw,
+  ScanSearch,
   Sparkles,
   X,
 } from 'lucide-react-native';
@@ -36,12 +37,14 @@ import {
   analyzeFridgePhotoAndSuggestRecipes,
   isLiveGeminiConfigured,
 } from '../../src/services/geminiService';
+import { prepareImageForGemini } from '../../src/utils/imagePrep';
 import { checkTextIsVegetarian } from '../../src/domain/vegetarianGuard';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
-import { FadeSlideIn } from '../../src/components/ui/Motion';
+import { FadeSlideIn, PulseBeacon, ScanLaserOverlay, SpringPressable } from '../../src/components/ui/Motion';
 import { ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
 import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
+import { FridgePhotoInspectorModal } from '../../src/components/snap/FridgePhotoInspectorModal';
 
 export default function SnapFridgeScreen() {
   const router = useRouter();
@@ -59,6 +62,9 @@ export default function SnapFridgeScreen() {
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [pendingPhotoUri, setPendingPhotoUri] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorInitialIdx, setInspectorInitialIdx] = useState<number | null>(null);
   const [customIngredient, setCustomIngredient] = useState('');
   const [guardWarning, setGuardWarning] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
@@ -70,17 +76,20 @@ export default function SnapFridgeScreen() {
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((c) => (c === msg ? null : c)), 3000);
+    setTimeout(() => setToast((c) => (c === msg ? null : c)), 3200);
   };
 
   const runAnalysis = async (params: {
     base64Image?: string;
     mimeType?: string;
     photoUri?: string;
+    photoWidth?: number;
+    photoHeight?: number;
     manualIngredients?: DetectedFridgeIngredient[];
   }) => {
     setAnalyzing(true);
     setGuardWarning(null);
+    if (params.photoUri) setPendingPhotoUri(params.photoUri);
     try {
       const result = await analyzeFridgePhotoAndSuggestRecipes({
         ...params,
@@ -91,6 +100,7 @@ export default function SnapFridgeScreen() {
       triggerSuccessHaptic();
     } finally {
       setAnalyzing(false);
+      setPendingPhotoUri(null);
     }
   };
 
@@ -115,14 +125,23 @@ export default function SnapFridgeScreen() {
       triggerLightHaptic();
       const photo = await cameraRef.current.takePictureAsync({
         base64: true,
-        quality: 0.72,
+        quality: 0.78,
       });
       setCameraOpen(false);
       if (photo) {
-        await runAnalysis({
-          base64Image: photo.base64 ?? undefined,
+        const prepared = await prepareImageForGemini({
+          uri: photo.uri,
+          base64: photo.base64,
           mimeType: 'image/jpeg',
-          photoUri: photo.uri,
+          width: photo.width,
+          height: photo.height,
+        });
+        await runAnalysis({
+          base64Image: prepared.base64,
+          mimeType: prepared.mimeType,
+          photoUri: prepared.photoUri,
+          photoWidth: prepared.width,
+          photoHeight: prepared.height,
         });
       }
     } catch {
@@ -136,15 +155,24 @@ export default function SnapFridgeScreen() {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: false,
-        quality: 0.72,
+        quality: 0.8,
         base64: true,
       });
       if (!res.canceled && res.assets[0]) {
         const asset = res.assets[0];
+        const prepared = await prepareImageForGemini({
+          uri: asset.uri,
+          base64: asset.base64,
+          mimeType: asset.mimeType,
+          width: asset.width,
+          height: asset.height,
+        });
         await runAnalysis({
-          base64Image: asset.base64 ?? undefined,
-          mimeType: asset.mimeType ?? 'image/jpeg',
-          photoUri: asset.uri,
+          base64Image: prepared.base64,
+          mimeType: prepared.mimeType,
+          photoUri: prepared.photoUri,
+          photoWidth: prepared.width,
+          photoHeight: prepared.height,
         });
       }
     } catch {
@@ -170,6 +198,8 @@ export default function SnapFridgeScreen() {
     await runAnalysis({
       manualIngredients: updated,
       photoUri: lastFridgeScan?.photoUri,
+      photoWidth: lastFridgeScan?.photoWidth,
+      photoHeight: lastFridgeScan?.photoHeight,
     });
   };
 
@@ -183,6 +213,8 @@ export default function SnapFridgeScreen() {
     await runAnalysis({
       manualIngredients: updated,
       photoUri: lastFridgeScan.photoUri,
+      photoWidth: lastFridgeScan.photoWidth,
+      photoHeight: lastFridgeScan.photoHeight,
     });
   };
 
@@ -272,8 +304,38 @@ export default function SnapFridgeScreen() {
         {/* Hero Capture Card */}
         <FadeSlideIn delay={140}>
           <View style={styles.captureCard}>
-            {lastFridgeScan?.photoUri ? (
-              <Image source={{ uri: lastFridgeScan.photoUri }} style={styles.capturedPreview} />
+            {pendingPhotoUri || lastFridgeScan?.photoUri ? (
+              <Pressable
+                onPress={() => {
+                  if (!analyzing && lastFridgeScan?.photoUri) {
+                    triggerLightHaptic();
+                    setInspectorInitialIdx(0);
+                    setInspectorOpen(true);
+                  }
+                }}
+                style={styles.previewWrap}
+                accessibilityRole="button"
+                accessibilityLabel="Tap fridge photo to inspect detected ingredients"
+              >
+                <Image
+                  source={{ uri: pendingPhotoUri || lastFridgeScan?.photoUri }}
+                  style={styles.capturedPreview}
+                />
+                {analyzing ? (
+                  <ScanLaserOverlay height={230} />
+                ) : lastFridgeScan && lastFridgeScan.detectedIngredients.length > 0 ? (
+                  <View style={styles.previewOverlayBar} pointerEvents="none">
+                    <PulseBeacon>
+                      <View style={styles.inspectPill}>
+                        <ScanSearch size={14} color={colors.surface} />
+                        <Text style={styles.inspectPillText}>
+                          Tap photo to see what AI spotted ({lastFridgeScan.detectedIngredients.length})
+                        </Text>
+                      </View>
+                    </PulseBeacon>
+                  </View>
+                ) : null}
+              </Pressable>
             ) : (
               <View style={styles.captureVisual}>
                 <View style={styles.captureIconRing}>
@@ -281,8 +343,8 @@ export default function SnapFridgeScreen() {
                 </View>
                 <Text style={styles.captureHeading}>Zero food waste, zero guesswork</Text>
                 <Text style={styles.captureSub}>
-                  Detects produce, tofu, eggs, dairy, herbs & grains. Automatically ignores any
-                  non-vegetarian items.
+                  Detects produce, tofu, eggs, dairy, herbs & grains — tap your photo after scanning
+                  to see every item AI spotted.
                 </Text>
               </View>
             )}
@@ -307,13 +369,15 @@ export default function SnapFridgeScreen() {
 
         {/* Loading State */}
         {analyzing ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="large" color={colors.sage} />
-            <Text style={styles.loadingTitle}>Identifying vegetarian ingredients...</Text>
-            <Text style={styles.loadingSub}>
-              Matching high-variety dishes & checking your dietary preferences
-            </Text>
-          </View>
+          <FadeSlideIn duration={260} distance={10}>
+            <View style={styles.loadingCard}>
+              <ActivityIndicator size="large" color={colors.sage} />
+              <Text style={styles.loadingTitle}>Scanning your fridge with Gemini Vision…</Text>
+              <Text style={styles.loadingSub}>
+                Mapping vegetarian items on your photo & crafting matched recipes
+              </Text>
+            </View>
+          </FadeSlideIn>
         ) : null}
 
         {toast ? (
@@ -327,159 +391,203 @@ export default function SnapFridgeScreen() {
         {!analyzing && lastFridgeScan ? (
           <View style={{ gap: spacing.lg }}>
             {lastFridgeScan.notice ? (
-              <View style={styles.noticeCard}>
-                <Text style={styles.noticeText}>{lastFridgeScan.notice}</Text>
-              </View>
+              <FadeSlideIn duration={280}>
+                <View style={styles.noticeCard}>
+                  <Text style={styles.noticeText}>{lastFridgeScan.notice}</Text>
+                </View>
+              </FadeSlideIn>
             ) : null}
 
             {/* Detected Ingredients Editor */}
-            <View style={styles.detectedCard}>
-              <View style={styles.detectedHeader}>
-                <Text style={styles.detectedTitle}>
-                  Detected Vegetarian Ingredients ({lastFridgeScan.detectedIngredients.length})
-                </Text>
-                <Pressable
-                  onPress={() => setLastFridgeScan(null)}
-                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-                >
-                  <RefreshCw size={13} color={colors.mutedText} />
-                  <Text style={styles.resetText}>Clear</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.chipWrap}>
-                {lastFridgeScan.detectedIngredients.map((item) => (
-                  <View key={item.name} style={styles.ingChip}>
-                    <Text style={styles.ingChipText}>
-                      {item.name}
-                      {item.quantityHint ? ` · ${item.quantityHint}` : ''}
+            <FadeSlideIn delay={50}>
+              <View style={styles.detectedCard}>
+                <View style={styles.detectedHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.detectedTitle}>
+                      Detected Vegetarian Items ({lastFridgeScan.detectedIngredients.length})
                     </Text>
-                    <Pressable
-                      onPress={() => void handleRemoveIngredient(item.name)}
-                      hitSlop={6}
-                    >
-                      <X size={13} color={colors.sageDark} />
-                    </Pressable>
+                    {lastFridgeScan.photoUri && lastFridgeScan.detectedIngredients.length > 0 ? (
+                      <Text style={styles.detectedHint}>
+                        Tap any item chip or the photo above to see where AI saw it
+                      </Text>
+                    ) : null}
                   </View>
-                ))}
-              </View>
+                  <Pressable
+                    onPress={() => setLastFridgeScan(null)}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                  >
+                    <RefreshCw size={13} color={colors.mutedText} />
+                    <Text style={styles.resetText}>Clear</Text>
+                  </Pressable>
+                </View>
 
-              <View style={styles.addIngRow}>
-                <TextInput
-                  value={customIngredient}
-                  onChangeText={setCustomIngredient}
-                  onSubmitEditing={() => void handleAddCustomIngredient()}
-                  placeholder="Add an ingredient (e.g., broccoli, paneer)..."
-                  placeholderTextColor={colors.mutedText}
-                  style={styles.addIngInput}
-                />
-                <Pressable
-                  onPress={() => void handleAddCustomIngredient()}
-                  style={styles.addIngBtn}
-                >
-                  <Plus size={18} color={colors.surface} />
-                </Pressable>
+                <View style={styles.chipWrap}>
+                  {lastFridgeScan.detectedIngredients.map((item, idx) => (
+                    <Pressable
+                      key={`${item.name}-${idx}`}
+                      onPress={() => {
+                        if (lastFridgeScan.photoUri) {
+                          triggerSelectionHaptic();
+                          setInspectorInitialIdx(idx);
+                          setInspectorOpen(true);
+                        }
+                      }}
+                      style={styles.ingChip}
+                    >
+                      <View style={styles.ingNumDot}>
+                        <Text style={styles.ingNumText}>{idx + 1}</Text>
+                      </View>
+                      <Text style={styles.ingChipText}>
+                        {item.name}
+                        {item.quantityHint ? ` · ${item.quantityHint}` : ''}
+                      </Text>
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          void handleRemoveIngredient(item.name);
+                        }}
+                        hitSlop={6}
+                      >
+                        <X size={13} color={colors.sageDark} />
+                      </Pressable>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <View style={styles.addIngRow}>
+                  <TextInput
+                    value={customIngredient}
+                    onChangeText={setCustomIngredient}
+                    onSubmitEditing={() => void handleAddCustomIngredient()}
+                    placeholder="Add an ingredient (e.g., broccoli, paneer)..."
+                    placeholderTextColor={colors.mutedText}
+                    style={styles.addIngInput}
+                  />
+                  <Pressable
+                    onPress={() => void handleAddCustomIngredient()}
+                    style={styles.addIngBtn}
+                  >
+                    <Plus size={18} color={colors.surface} />
+                  </Pressable>
+                </View>
+                {guardWarning ? <Text style={styles.guardWarning}>{guardWarning}</Text> : null}
               </View>
-              {guardWarning ? <Text style={styles.guardWarning}>{guardWarning}</Text> : null}
-            </View>
+            </FadeSlideIn>
 
             {/* Suggested Vegetarian Recipes */}
-            <View style={{ gap: spacing.md }}>
-              <Text style={styles.resultsHeading}>Recommended Strictly Vegetarian Dishes</Text>
-              {lastFridgeScan.suggestedRecipes.map((item) => {
-                const { recipe, matchedIngredients, missingCoreIngredients, matchPercentage } = item;
-                const isAlreadyInLibrary =
-                  recipes.some((r) => r.id === recipe.id) || savedIds[recipe.id];
+            {lastFridgeScan.suggestedRecipes.length > 0 ? (
+              <View style={{ gap: spacing.md }}>
+                <Text style={styles.resultsHeading}>Recommended Strictly Vegetarian Dishes</Text>
+                {lastFridgeScan.suggestedRecipes.map((item, rIdx) => {
+                  const { recipe, matchedIngredients, missingCoreIngredients, matchPercentage } =
+                    item;
+                  const isAlreadyInLibrary =
+                    recipes.some((r) => r.id === recipe.id) || savedIds[recipe.id];
 
-                return (
-                  <View key={recipe.id} style={styles.suggestionCard}>
-                    <Pressable
-                      onPress={() => {
-                        if (!isAlreadyInLibrary) {
-                          saveAiRecipe(recipe);
-                          setSavedIds((prev) => ({ ...prev, [recipe.id]: true }));
-                        }
-                        router.push(`/recipe/${recipe.id}`);
-                      }}
-                    >
-                      <Image
-                        source={resolveRecipeImageSource(recipe.imageUrl)}
-                        style={styles.suggestionPhoto}
-                      />
-                    </Pressable>
-
-                    <View style={styles.suggestionBody}>
-                      <View style={styles.suggestionTopRow}>
-                        <Badge label={`${matchPercentage}% Match`} tone="emerald" />
-                        <Badge label={recipe.cuisine} tone="sage" />
-                        <Badge
-                          label={`~${formatAud(estimateRecipeCostAud(recipe).perServingAud)}/serv`}
-                          tone="stone"
-                        />
-                      </View>
-
-                      <Text style={styles.suggestionTitle}>{recipe.title}</Text>
-                      <Text style={styles.suggestionDesc}>{recipe.description}</Text>
-
-                      {matchedIngredients.length > 0 ? (
-                        <Text style={styles.matchList}>
-                          <Text style={styles.matchListBold}>Uses from fridge: </Text>
-                          {matchedIngredients.join(', ')}
-                        </Text>
-                      ) : null}
-
-                      {missingCoreIngredients.length > 0 ? (
-                        <Text style={styles.missingList}>
-                          <Text style={styles.missingListBold}>Need to grab: </Text>
-                          {missingCoreIngredients.join(', ')}
-                        </Text>
-                      ) : null}
-
-                      <View style={styles.suggestionActions}>
-                        <EditorialButton
-                          label={isAlreadyInLibrary ? 'Saved' : 'Save Recipe'}
-                          variant={isAlreadyInLibrary ? 'stone' : 'secondary'}
-                          compact
-                          icon={
-                            isAlreadyInLibrary ? (
-                              <Check size={14} color={colors.sage} />
-                            ) : (
-                              <BookmarkPlus size={14} color={colors.ink} />
-                            )
-                          }
-                          onPress={() => {
-                            if (!isAlreadyInLibrary) {
-                              saveAiRecipe(recipe);
-                              setSavedIds((prev) => ({ ...prev, [recipe.id]: true }));
-                              triggerSuccessHaptic();
-                              showToast(`Saved "${recipe.title}" to Recipes`);
-                            }
-                          }}
-                          style={{ flex: 1 }}
-                        />
-                        <EditorialButton
-                          label="Add to Plan"
-                          variant="primary"
-                          compact
-                          icon={<CalendarPlus size={14} color={colors.surface} />}
+                  return (
+                    <FadeSlideIn key={recipe.id} delay={Math.min(280, rIdx * 65)}>
+                      <View style={styles.suggestionCard}>
+                        <SpringPressable
+                          scaleTo={0.985}
                           onPress={() => {
                             if (!isAlreadyInLibrary) {
                               saveAiRecipe(recipe);
                               setSavedIds((prev) => ({ ...prev, [recipe.id]: true }));
                             }
-                            setRecipeToSchedule(recipe);
+                            router.push(`/recipe/${recipe.id}`);
                           }}
-                          style={{ flex: 1.2 }}
-                        />
+                        >
+                          <Image
+                            source={resolveRecipeImageSource(recipe.imageUrl)}
+                            style={styles.suggestionPhoto}
+                          />
+                        </SpringPressable>
+
+                        <View style={styles.suggestionBody}>
+                          <View style={styles.suggestionTopRow}>
+                            <Badge label={`${matchPercentage}% Match`} tone="emerald" />
+                            <Badge label={recipe.cuisine} tone="sage" />
+                            <Badge
+                              label={`~${formatAud(estimateRecipeCostAud(recipe).perServingAud)}/serv`}
+                              tone="stone"
+                            />
+                          </View>
+
+                          <Text style={styles.suggestionTitle}>{recipe.title}</Text>
+                          <Text style={styles.suggestionDesc}>{recipe.description}</Text>
+
+                          {matchedIngredients.length > 0 ? (
+                            <Text style={styles.matchList}>
+                              <Text style={styles.matchListBold}>Uses from fridge: </Text>
+                              {matchedIngredients.join(', ')}
+                            </Text>
+                          ) : null}
+
+                          {missingCoreIngredients.length > 0 ? (
+                            <Text style={styles.missingList}>
+                              <Text style={styles.missingListBold}>Need to grab: </Text>
+                              {missingCoreIngredients.join(', ')}
+                            </Text>
+                          ) : null}
+
+                          <View style={styles.suggestionActions}>
+                            <EditorialButton
+                              label={isAlreadyInLibrary ? 'Saved' : 'Save Recipe'}
+                              variant={isAlreadyInLibrary ? 'stone' : 'secondary'}
+                              compact
+                              icon={
+                                isAlreadyInLibrary ? (
+                                  <Check size={14} color={colors.sage} />
+                                ) : (
+                                  <BookmarkPlus size={14} color={colors.ink} />
+                                )
+                              }
+                              onPress={() => {
+                                if (!isAlreadyInLibrary) {
+                                  saveAiRecipe(recipe);
+                                  setSavedIds((prev) => ({ ...prev, [recipe.id]: true }));
+                                  triggerSuccessHaptic();
+                                  showToast(`Saved "${recipe.title}" to Recipes`);
+                                }
+                              }}
+                              style={{ flex: 1 }}
+                            />
+                            <EditorialButton
+                              label="Add to Plan"
+                              variant="primary"
+                              compact
+                              icon={<CalendarPlus size={14} color={colors.surface} />}
+                              onPress={() => {
+                                if (!isAlreadyInLibrary) {
+                                  saveAiRecipe(recipe);
+                                  setSavedIds((prev) => ({ ...prev, [recipe.id]: true }));
+                                }
+                                setRecipeToSchedule(recipe);
+                              }}
+                              style={{ flex: 1.2 }}
+                            />
+                          </View>
+                        </View>
                       </View>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
+                    </FadeSlideIn>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
+
+      <FridgePhotoInspectorModal
+        visible={inspectorOpen}
+        photoUri={lastFridgeScan?.photoUri}
+        photoWidth={lastFridgeScan?.photoWidth}
+        photoHeight={lastFridgeScan?.photoHeight}
+        ingredients={lastFridgeScan?.detectedIngredients ?? []}
+        initialSelectedIndex={inspectorInitialIdx}
+        onClose={() => setInspectorOpen(false)}
+        onRemoveIngredient={(name) => void handleRemoveIngredient(name)}
+      />
 
       <ScheduleRecipeSheet
         visible={Boolean(recipeToSchedule)}
@@ -614,15 +722,65 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 18,
   },
+  previewWrap: {
+    position: 'relative',
+    borderRadius: radii.lg,
+    overflow: 'hidden',
+    backgroundColor: colors.stone,
+  },
   capturedPreview: {
     width: '100%',
-    height: 190,
+    height: 230,
     borderRadius: radii.lg,
     backgroundColor: colors.stone,
+  },
+  previewOverlayBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inspectPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: 'rgba(18, 36, 27, 0.84)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 243, 208, 0.55)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radii.pill,
+    ...shadows.fab,
+  },
+  inspectPillText: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 12,
+    color: colors.surface,
   },
   captureActions: {
     flexDirection: 'row',
     gap: spacing.sm,
+  },
+  detectedHint: {
+    fontFamily: fonts.sans,
+    fontSize: 11.5,
+    color: colors.mutedText,
+    marginTop: 2,
+  },
+  ingNumDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.sage,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ingNumText: {
+    fontFamily: fonts.sansBold,
+    fontSize: 10,
+    color: colors.surface,
   },
   sectionBlock: {
     gap: 8,

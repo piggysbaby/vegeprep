@@ -124,11 +124,11 @@ const RECIPE_ITEM_JSON_SCHEMA = {
         'Sheet-Pan Dinners',
       ],
     },
-    prepTimeMinutes: { type: 'number' },
-    cookTimeMinutes: { type: 'number' },
-    baseServings: { type: 'number' },
-    leftoverFriendlyScore: { type: 'number', enum: [1, 2, 3, 4, 5] },
-    maxLeftoverDays: { type: 'number' },
+    prepTimeMinutes: { type: 'integer' },
+    cookTimeMinutes: { type: 'integer' },
+    baseServings: { type: 'integer' },
+    leftoverFriendlyScore: { type: 'integer' },
+    maxLeftoverDays: { type: 'integer' },
     mealTypes: {
       type: 'array',
       items: { type: 'string', enum: ['breakfast', 'lunch', 'dinner', 'snack'] },
@@ -207,22 +207,34 @@ const RECIPE_ITEM_JSON_SCHEMA = {
   },
 };
 
-const FRIDGE_SCAN_RESPONSE_SCHEMA = {
+const FRIDGE_VISION_DETECTION_SCHEMA = {
   type: 'object',
-  required: ['detectedIngredients', 'suggestedRecipes'],
+  required: ['detectedIngredients'],
   properties: {
     detectedIngredients: {
       type: 'array',
       items: {
         type: 'object',
-        required: ['name', 'confidence'],
+        required: ['name', 'confidence', 'box_2d'],
         properties: {
           name: { type: 'string' },
           quantityHint: { type: 'string' },
           confidence: { type: 'string', enum: ['high', 'medium'] },
+          box_2d: {
+            type: 'array',
+            items: { type: 'integer' },
+          },
+          notes: { type: 'string' },
         },
       },
     },
+  },
+};
+
+const FRIDGE_RECIPES_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['suggestedRecipes'],
+  properties: {
     suggestedRecipes: {
       type: 'array',
       items: RECIPE_ITEM_JSON_SCHEMA,
@@ -428,7 +440,10 @@ export function buildOfflineFridgeSuggestions(
   existingRecipes: Recipe[],
   preferences: UserPreferences,
   photoUri?: string,
-  notice?: string
+  notice?: string,
+  photoWidth?: number,
+  photoHeight?: number,
+  usedLiveAi = false
 ): FridgeScanResult {
   const safeDetected = detectedIngredients.filter(
     (d) => filterStrictlyVegetarianIngredients([d.name]).length > 0
@@ -476,10 +491,12 @@ export function buildOfflineFridgeSuggestions(
   return {
     id: `scan-${Date.now()}`,
     photoUri,
+    photoWidth,
+    photoHeight,
     detectedIngredients: safeDetected,
     suggestedRecipes: scored,
     scannedAt: new Date().toISOString(),
-    usedLiveAi: false,
+    usedLiveAi,
     notice,
   };
 }
@@ -488,14 +505,61 @@ export interface AnalyzeFridgeInput {
   base64Image?: string;
   mimeType?: string;
   photoUri?: string;
+  photoWidth?: number;
+  photoHeight?: number;
   manualIngredients?: DetectedFridgeIngredient[];
   preferences: UserPreferences;
   existingRecipes: Recipe[];
 }
 
+function sanitizeBase64AndMime(
+  rawBase64?: string,
+  rawMime?: string
+): { data: string; mimeType: string } | null {
+  if (!rawBase64) return null;
+  let data = rawBase64.trim();
+  let mimeType = (rawMime || 'image/jpeg').toLowerCase();
+
+  const dataUrlMatch = data.match(/^data:([^;]+);base64,(.+)$/i);
+  if (dataUrlMatch) {
+    mimeType = dataUrlMatch[1].toLowerCase();
+    data = dataUrlMatch[2];
+  }
+  // Remove whitespace/newlines that break base64 decoders
+  data = data.replace(/\s+/g, '');
+  if (data.length < 64) return null;
+
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+    mimeType = 'image/jpeg';
+  }
+  return { data, mimeType };
+}
+
+function sanitizeBox2d(raw: unknown): [number, number, number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length !== 4) return undefined;
+  const nums = raw.map((n) => Number(n));
+  if (nums.some((n) => !Number.isFinite(n))) return undefined;
+  const ymin = Math.max(0, Math.min(990, Math.round(nums[0])));
+  const xmin = Math.max(0, Math.min(990, Math.round(nums[1])));
+  const ymax = Math.max(ymin + 12, Math.min(1000, Math.round(nums[2])));
+  const xmax = Math.max(xmin + 12, Math.min(1000, Math.round(nums[3])));
+  return [ymin, xmin, ymax, xmax];
+}
+
+function parseJsonSafe<T>(rawText: string): T {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  return JSON.parse(cleaned) as T;
+}
+
 /**
  * Analyzes a fridge/pantry photograph (or ingredient list) using Gemini Interactions API
- * (`gemini-helium`) + Nano Banana (`gemini-nano-banana-2.1`) with strict vegetarian validation.
+ * (`gemini-helium`) with 2D spatial bounding boxes (`box_2d`) + Nano Banana (`gemini-nano-banana-2.1`)
+ * and strict vegetarian validation.
  */
 export async function analyzeFridgePhotoAndSuggestRecipes(
   params: AnalyzeFridgeInput
@@ -504,124 +568,239 @@ export async function analyzeFridgePhotoAndSuggestRecipes(
     base64Image,
     mimeType = 'image/jpeg',
     photoUri,
+    photoWidth,
+    photoHeight,
     manualIngredients,
     preferences,
     existingRecipes,
   } = params;
   const client = getGeminiClient();
+  const cleanImage = sanitizeBase64AndMime(base64Image, mimeType);
 
-  if (!client || (!base64Image && !manualIngredients?.length)) {
-    const fallbackDetected = manualIngredients?.length
-      ? manualIngredients
-      : SAMPLE_FRIDGE_PRESETS[0].ingredients;
-    return buildOfflineFridgeSuggestions(
-      fallbackDetected,
-      existingRecipes,
-      preferences,
-      photoUri,
-      client
-        ? undefined
-        : 'Smart Match mode active (searching all 105+ recipes). Connect your free Gemini API key above for live fridge photo vision & Nano Banana dish photography.'
-    );
-  }
-
-  try {
-    const constraints = formatDietaryConstraints(preferences);
-    const promptText = base64Image
-      ? `Inspect this fridge or pantry photograph carefully.
-1. List all visible VEGETARIAN ingredients (completely ignore any meat, fish, or poultry).
-2. Invent 3 diverse, appetizing, strictly vegetarian recipes that maximize these detected ingredients plus everyday pantry staples.
-Dietary constraints: ${constraints}.
-Return JSON strictly conforming to the schema.`
-      : `The user has these vegetarian ingredients on hand: ${(manualIngredients ?? []).map((i) => i.name).join(', ')}.
-Invent 3 diverse, high-variety, strictly vegetarian recipes using mostly these ingredients plus everyday pantry staples.
-Dietary constraints: ${constraints}.
-Return JSON strictly conforming to the schema.`;
-
-    const inputContent: Array<Record<string, unknown>> = [{ type: 'text', text: promptText }];
-    if (base64Image) {
-      inputContent.push({
-        type: 'image',
-        data: base64Image,
-        mime_type: mimeType,
-      });
-    }
-
-    const interaction = await client.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: STRICT_VEGETARIAN_SYSTEM_INSTRUCTION,
-      input: inputContent as never,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: FRIDGE_SCAN_RESPONSE_SCHEMA,
-      } as never,
-    });
-
-    const rawText = interaction.output_text;
-    if (!rawText) throw new Error('Empty response from Gemini');
-
-    const parsed = JSON.parse(rawText) as {
-      detectedIngredients?: DetectedFridgeIngredient[];
-      suggestedRecipes?: RawAiRecipePayload[];
-    };
-
-    const detected = (parsed.detectedIngredients ?? []).filter(
-      (item) => filterStrictlyVegetarianIngredients([item.name]).length > 0
-    );
-
-    const validatedSuggestions: FridgeScanResult['suggestedRecipes'] = [];
-    for (const rawRecipe of (parsed.suggestedRecipes ?? []).slice(0, 3)) {
-      const imageUrl = await generateDishPhotoWithGemini(
-        rawRecipe.title,
-        rawRecipe.description,
-        rawRecipe.cuisine
-      );
-      const recipe = hydrateAiRecipe(rawRecipe, 'ai-fridge', imageUrl);
-      if (!recipe) continue;
-
-      const matched = rawRecipe.matchedIngredients ?? [];
-      const missing = rawRecipe.missingCoreIngredients ?? [];
-      const total = matched.length + missing.length;
-      const pct = total > 0 ? Math.round((matched.length / total) * 100) : 82;
-
-      validatedSuggestions.push({
-        recipe,
-        matchedIngredients: matched,
-        missingCoreIngredients: missing,
-        matchPercentage: Math.min(99, Math.max(45, pct)),
-      });
-    }
-
-    if (validatedSuggestions.length === 0) {
+  if (!client) {
+    if (manualIngredients?.length) {
       return buildOfflineFridgeSuggestions(
-        detected.length > 0 ? detected : (manualIngredients ?? SAMPLE_FRIDGE_PRESETS[0].ingredients),
+        manualIngredients,
         existingRecipes,
         preferences,
         photoUri,
-        'Matched against your verified 105+ vegetarian recipe library.'
+        `Matched against your ${existingRecipes.length} vegetarian recipes. Connect your free Gemini API key above for live fridge photo vision.`,
+        photoWidth,
+        photoHeight,
+        false
+      );
+    }
+    return {
+      id: `scan-${Date.now()}`,
+      photoUri,
+      photoWidth,
+      photoHeight,
+      detectedIngredients: [],
+      suggestedRecipes: [],
+      scannedAt: new Date().toISOString(),
+      usedLiveAi: false,
+      notice:
+        'Connect your free Google AI Studio key above to scan fridge photos with live Gemini Vision (or type ingredients below to match our 194 recipes).',
+    };
+  }
+
+  if (!cleanImage && !manualIngredients?.length) {
+    return {
+      id: `scan-${Date.now()}`,
+      photoUri,
+      photoWidth,
+      photoHeight,
+      detectedIngredients: [],
+      suggestedRecipes: [],
+      scannedAt: new Date().toISOString(),
+      usedLiveAi: false,
+      notice:
+        'Could not read the selected photo format. Please try taking or picking a JPG/PNG photo of your fridge.',
+    };
+  }
+
+  try {
+    let detected: DetectedFridgeIngredient[] = manualIngredients ?? [];
+
+    // STEP 1: Fast, dedicated Gemini Vision detection with 2D bounding boxes
+    if (cleanImage) {
+      const visionPrompt = `Inspect this fridge or pantry photograph carefully and detect every clearly visible VEGETARIAN food item (vegetables, fruit, dairy, cheese, eggs, tofu, tempeh, plant milk, jars, sauces, legumes, herbs, bread, grains).
+Strictly IGNORE any meat, poultry, fish, or seafood.
+For each visible vegetarian item, return:
+- name: concise ingredient name (e.g., "baby spinach", "cheddar cheese", "eggs", "oat milk")
+- quantityHint: brief visible quantity (e.g., "1 bag", "6 eggs", "half carton")
+- confidence: "high" or "medium"
+- notes: short 4-10 word description of what you see (e.g., "Clear tub of spinach on middle shelf")
+- box_2d: exact 2D bounding box [ymin, xmin, ymax, xmax] normalized to 0-1000.
+Detect up to 14 prominent vegetarian items.`;
+
+      const visionInteraction = await client.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: STRICT_VEGETARIAN_SYSTEM_INSTRUCTION,
+        input: [
+          { type: 'text', text: visionPrompt },
+          {
+            type: 'image',
+            data: cleanImage.data,
+            mime_type: cleanImage.mimeType,
+          },
+        ] as never,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: FRIDGE_VISION_DETECTION_SCHEMA,
+        } as never,
+      });
+
+      const visionText = visionInteraction.output_text;
+      if (!visionText) throw new Error('Gemini Vision returned an empty response');
+
+      const parsedVision = parseJsonSafe<{
+        detectedIngredients?: Array<{
+          name: string;
+          quantityHint?: string;
+          confidence?: 'high' | 'medium';
+          box_2d?: number[];
+          notes?: string;
+        }>;
+      }>(visionText);
+
+      detected = (parsedVision.detectedIngredients ?? [])
+        .filter((item) => item?.name && filterStrictlyVegetarianIngredients([item.name]).length > 0)
+        .map((item) => ({
+          name: item.name.trim().toLowerCase(),
+          quantityHint: item.quantityHint?.trim() || undefined,
+          confidence: item.confidence === 'medium' ? 'medium' : 'high',
+          box2d: sanitizeBox2d(item.box_2d),
+          notes: item.notes?.trim() || undefined,
+        }));
+    }
+
+    if (detected.length === 0) {
+      return {
+        id: `scan-${Date.now()}`,
+        photoUri,
+        photoWidth,
+        photoHeight,
+        detectedIngredients: [],
+        suggestedRecipes: [],
+        scannedAt: new Date().toISOString(),
+        usedLiveAi: true,
+        notice:
+          'Gemini Vision scanned your photo but could not spot clear vegetarian ingredients. Try a brighter, closer fridge shot or add items below.',
+      };
+    }
+
+    // STEP 2: Generate 2 custom vegetarian recipes + blend with instant verified library matches
+    const libraryResult = buildOfflineFridgeSuggestions(
+      detected,
+      existingRecipes,
+      preferences,
+      photoUri,
+      undefined,
+      photoWidth,
+      photoHeight,
+      true
+    );
+
+    const validatedAiSuggestions: FridgeScanResult['suggestedRecipes'] = [];
+    try {
+      const constraints = formatDietaryConstraints(preferences);
+      const ingSummary = detected
+        .map((d) => (d.quantityHint ? `${d.name} (${d.quantityHint})` : d.name))
+        .join(', ');
+
+      const recipeInteraction = await client.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: STRICT_VEGETARIAN_SYSTEM_INSTRUCTION,
+        input: `The user has these vegetarian ingredients on hand: ${ingSummary}.
+Invent 2 diverse, restaurant-quality, strictly vegetarian recipes maximizing these ingredients plus basic pantry staples.
+Dietary constraints: ${constraints}.
+Keep baseServings=2 and leftoverFriendlyScore between 1 and 5. Return JSON strictly matching the schema.`,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: FRIDGE_RECIPES_RESPONSE_SCHEMA,
+        } as never,
+      });
+
+      const recipeText = recipeInteraction.output_text;
+      if (recipeText) {
+        const parsedRecipes = parseJsonSafe<{ suggestedRecipes?: RawAiRecipePayload[] }>(recipeText);
+        for (const rawRecipe of (parsedRecipes.suggestedRecipes ?? []).slice(0, 2)) {
+          const imageUrl = await generateDishPhotoWithGemini(
+            rawRecipe.title,
+            rawRecipe.description,
+            rawRecipe.cuisine
+          );
+          const recipe = hydrateAiRecipe(rawRecipe, 'ai-fridge', imageUrl);
+          if (!recipe) continue;
+
+          const matched = rawRecipe.matchedIngredients ?? [];
+          const missing = rawRecipe.missingCoreIngredients ?? [];
+          const total = matched.length + missing.length;
+          const pct = total > 0 ? Math.round((matched.length / total) * 100) : 86;
+
+          validatedAiSuggestions.push({
+            recipe,
+            matchedIngredients: matched,
+            missingCoreIngredients: missing,
+            matchPercentage: Math.min(99, Math.max(55, pct)),
+          });
+        }
+      }
+    } catch {
+      // Vision succeeded! Gracefully show top verified matches from the 194-recipe library
+    }
+
+    const combinedSuggestions = [
+      ...validatedAiSuggestions,
+      ...libraryResult.suggestedRecipes.slice(0, Math.max(3, 6 - validatedAiSuggestions.length)),
+    ];
+
+    return {
+      id: `scan-${Date.now()}`,
+      photoUri,
+      photoWidth,
+      photoHeight,
+      detectedIngredients: detected,
+      suggestedRecipes: combinedSuggestions,
+      scannedAt: new Date().toISOString(),
+      usedLiveAi: true,
+    };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+    const conciseReason = rawMsg.replace(/\s+/g, ' ').slice(0, 140);
+    const helpfulHint = /api[_ ]?key|401|403|unauth|permission/i.test(rawMsg)
+      ? 'Your Gemini API key appears invalid or restricted — tap the setup banner above to check it.'
+      : /429|quota|rate|resource_exhausted/i.test(rawMsg)
+      ? 'Gemini API rate limit reached — wait a moment and try again.'
+      : `Gemini Vision error (${conciseReason}). Tap the setup banner above to test your API key.`;
+
+    if (manualIngredients?.length) {
+      return buildOfflineFridgeSuggestions(
+        manualIngredients,
+        existingRecipes,
+        preferences,
+        photoUri,
+        `${helpfulHint} Showing verified matches from your ${existingRecipes.length} recipes.`,
+        photoWidth,
+        photoHeight,
+        false
       );
     }
 
     return {
       id: `scan-${Date.now()}`,
       photoUri,
-      detectedIngredients: detected.length > 0 ? detected : (manualIngredients ?? []),
-      suggestedRecipes: validatedSuggestions,
+      photoWidth,
+      photoHeight,
+      detectedIngredients: [],
+      suggestedRecipes: [],
       scannedAt: new Date().toISOString(),
-      usedLiveAi: true,
+      usedLiveAi: false,
+      notice: helpfulHint,
     };
-  } catch {
-    const fallbackDetected = manualIngredients?.length
-      ? manualIngredients
-      : SAMPLE_FRIDGE_PRESETS[0].ingredients;
-    return buildOfflineFridgeSuggestions(
-      fallbackDetected,
-      existingRecipes,
-      preferences,
-      photoUri,
-      'Live Gemini request unavailable — showing verified matches from your 105+ vegetarian library.'
-    );
   }
 }
 

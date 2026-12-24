@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -148,9 +149,22 @@ export default function InsightsScreen() {
       >
         {/* Header */}
         <FadeSlideIn delay={20} distance={10}>
-          <View style={styles.headerBlock}>
-            <Text style={styles.kicker}>NUTRITION, PREP & PREFERENCES</Text>
-            <Text style={styles.pageTitle}>Kitchen Insights</Text>
+          <View style={[styles.headerBlock, { flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+            <Image
+              source={require('../../assets/icon.png')}
+              style={{
+                width: 48,
+                height: 48,
+                borderRadius: 14,
+                borderWidth: 1.5,
+                borderColor: colors.sageSoft,
+              }}
+              accessibilityLabel="vegeprep profile icon"
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.kicker}>NUTRITION, PREP & PREFERENCES</Text>
+              <Text style={styles.pageTitle}>Kitchen Insights</Text>
+            </View>
           </View>
         </FadeSlideIn>
 

@@ -162,11 +162,17 @@ export interface DetectedFridgeIngredient {
   name: string;
   quantityHint?: string;
   confidence: 'high' | 'medium';
+  /** Normalized [ymin, xmin, ymax, xmax] bounding box on a 0..1000 scale from Gemini Vision */
+  box2d?: [number, number, number, number];
+  /** Short visual note of what the AI saw in the photo (e.g. "Green container on top shelf") */
+  notes?: string;
 }
 
 export interface FridgeScanResult {
   id: string;
   photoUri?: string;
+  photoWidth?: number;
+  photoHeight?: number;
   detectedIngredients: DetectedFridgeIngredient[];
   suggestedRecipes: Array<{
     recipe: Recipe;

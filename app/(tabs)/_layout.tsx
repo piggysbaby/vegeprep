@@ -33,12 +33,19 @@ export default function TabsLayout() {
         tabBarActiveTintColor: colors.sage,
         tabBarInactiveTintColor: colors.mutedText,
         tabBarStyle: {
-          backgroundColor: colors.surface,
+          backgroundColor: Platform.OS === 'web' ? 'rgba(255, 255, 255, 0.90)' : colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: 1,
-          height: 64 + bottomPad,
-          paddingTop: 6,
+          height: 66 + bottomPad,
+          paddingTop: 7,
           paddingBottom: bottomPad,
+          ...(Platform.OS === 'web'
+            ? ({
+                backdropFilter: 'blur(18px) saturate(160%)',
+                WebkitBackdropFilter: 'blur(18px) saturate(160%)',
+                boxShadow: '0 -8px 24px rgba(30, 32, 29, 0.05)',
+              } as object)
+            : shadows.card),
         },
         tabBarLabelStyle: {
           fontFamily: fonts.sansSemi,
