@@ -32,6 +32,7 @@ import { countActiveLeftoverMeals } from '../../src/domain/leftoverEngine';
 import { isLiveGeminiConfigured } from '../../src/services/geminiService';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
+import { FadeSlideIn } from '../../src/components/ui/Motion';
 import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
 
 export default function InsightsScreen() {
@@ -146,41 +147,45 @@ export default function InsightsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Header */}
-        <View style={styles.headerBlock}>
-          <Text style={styles.kicker}>NUTRITION, PREP & PREFERENCES</Text>
-          <Text style={styles.pageTitle}>Kitchen Insights</Text>
-        </View>
+        <FadeSlideIn delay={20} distance={10}>
+          <View style={styles.headerBlock}>
+            <Text style={styles.kicker}>NUTRITION, PREP & PREFERENCES</Text>
+            <Text style={styles.pageTitle}>Kitchen Insights</Text>
+          </View>
+        </FadeSlideIn>
 
         {/* Weekly Nutrition Card */}
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardTitle}>Daily Nutrition Average</Text>
-            <Badge label={`${summary.openDays} active days`} tone="sage" />
-          </View>
-          <Text style={styles.cardSub}>
-            Balanced across {summary.activeMeals} planned vegetarian meals (skipped days excluded)
-          </Text>
-
-          <View style={styles.macroGrid}>
-            <MacroTile label="Energy" value={`${summary.avgCalories}`} unit="kcal" accent={colors.ink} />
-            <MacroTile label="Protein" value={`${summary.avgProtein}g`} unit="plant + dairy" accent={colors.sage} />
-            <MacroTile label="Fiber" value={`${summary.avgFiber}g`} unit="gut-healthy" accent={colors.terracotta} />
-          </View>
-
-          {/* Visual Macro Proportion Bar */}
-          <View style={styles.macroBarWrap}>
-            <View style={styles.macroBarTrack}>
-              <View style={[styles.macroSeg, { flex: Math.max(1, summary.proteinPct), backgroundColor: colors.sage }]} />
-              <View style={[styles.macroSeg, { flex: Math.max(1, summary.carbsPct), backgroundColor: '#D9A05B' }]} />
-              <View style={[styles.macroSeg, { flex: Math.max(1, summary.fatPct), backgroundColor: colors.terracotta }]} />
+        <FadeSlideIn delay={80} distance={14}>
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <Text style={styles.cardTitle}>Daily Nutrition Average</Text>
+              <Badge label={`${summary.openDays} active days`} tone="sage" />
             </View>
-            <View style={styles.macroLegendRow}>
-              <LegendDot color={colors.sage} label={`Protein ${summary.avgProtein}g`} />
-              <LegendDot color="#D9A05B" label={`Carbs ${summary.avgCarbs}g`} />
-              <LegendDot color={colors.terracotta} label={`Fat ${summary.avgFat}g`} />
+            <Text style={styles.cardSub}>
+              Balanced across {summary.activeMeals} planned vegetarian meals (skipped days excluded)
+            </Text>
+
+            <View style={styles.macroGrid}>
+              <MacroTile label="Energy" value={`${summary.avgCalories}`} unit="kcal" accent={colors.ink} />
+              <MacroTile label="Protein" value={`${summary.avgProtein}g`} unit="plant + dairy" accent={colors.sage} />
+              <MacroTile label="Fiber" value={`${summary.avgFiber}g`} unit="gut-healthy" accent={colors.terracotta} />
+            </View>
+
+            {/* Visual Macro Proportion Bar */}
+            <View style={styles.macroBarWrap}>
+              <View style={styles.macroBarTrack}>
+                <View style={[styles.macroSeg, { flex: Math.max(1, summary.proteinPct), backgroundColor: colors.sage }]} />
+                <View style={[styles.macroSeg, { flex: Math.max(1, summary.carbsPct), backgroundColor: '#D9A05B' }]} />
+                <View style={[styles.macroSeg, { flex: Math.max(1, summary.fatPct), backgroundColor: colors.terracotta }]} />
+              </View>
+              <View style={styles.macroLegendRow}>
+                <LegendDot color={colors.sage} label={`Protein ${summary.avgProtein}g`} />
+                <LegendDot color="#D9A05B" label={`Carbs ${summary.avgCarbs}g`} />
+                <LegendDot color={colors.terracotta} label={`Fat ${summary.avgFat}g`} />
+              </View>
             </View>
           </View>
-        </View>
+        </FadeSlideIn>
 
         {/* Batch Cooking Efficiency Card */}
         <View style={[styles.card, styles.prepCard]}>

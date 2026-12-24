@@ -19,6 +19,7 @@ export interface PersistedAppState {
   planGenerationSeed: number;
   geminiApiKey?: string;
   hasDismissedGuide?: boolean;
+  groceryListCleared?: boolean;
 }
 
 export type SyncProvider = 'local' | 'firebase' | 'supabase';

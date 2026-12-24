@@ -744,9 +744,14 @@ const RAW_SEED_RECIPES: Recipe[] = [
 ];
 
 import { EXPANDED_SEED_RECIPES } from './expandedRecipes';
+import { EXTRA_45_RECIPES } from './extraRecipes';
 
-// Enforce non-negotiable 100% vegetarian baseline at module load time (105+ curated recipes)
+// Enforce non-negotiable 100% vegetarian baseline at module load time (150 unique curated recipes)
 export const SEED_RECIPES: Recipe[] = [
   ...RAW_SEED_RECIPES.map((recipe) => assertStrictlyVegetarianRecipe(recipe)),
   ...EXPANDED_SEED_RECIPES,
-];
+  ...EXTRA_45_RECIPES,
+].map((recipe) => ({
+  ...recipe,
+  imageUrl: `local://recipes/${recipe.id}`,
+}));

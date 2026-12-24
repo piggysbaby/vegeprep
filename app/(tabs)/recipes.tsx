@@ -27,6 +27,7 @@ import { resolveRecipeImageSource } from '../../src/data/recipeImages';
 import { estimateRecipeCostAud, formatAud } from '../../src/data/colesPrices';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton, EmptyState } from '../../src/components/ui/Primitives';
+import { FadeSlideIn, SpringPressable } from '../../src/components/ui/Motion';
 import { AiChefSheet, ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
 
 type QuickFilter =
@@ -266,18 +267,19 @@ export default function RecipesScreen() {
           />
         ) : (
           <View style={{ gap: spacing.lg }}>
-            {displayedRecipes.map((recipe) => {
+            {displayedRecipes.map((recipe, idx) => {
               const isFav = favoriteRecipeIds.includes(recipe.id);
               const stat = preferenceStats[recipe.id];
               const totalTime = recipe.prepTimeMinutes + recipe.cookTimeMinutes;
               const colesEst = estimateRecipeCostAud(recipe);
 
               return (
-                <Pressable
-                  key={recipe.id}
-                  onPress={() => router.push(`/recipe/${recipe.id}`)}
-                  style={({ pressed }) => [styles.card, pressed && { opacity: 0.94 }]}
-                >
+                <FadeSlideIn key={recipe.id} delay={Math.min(280, (idx % 6) * 45)} distance={12}>
+                  <SpringPressable
+                    onPress={() => router.push(`/recipe/${recipe.id}`)}
+                    scaleTo={0.985}
+                    style={styles.card}
+                  >
                   <View style={styles.photoWrap}>
                     <Image
                       source={resolveRecipeImageSource(recipe.imageUrl)}
@@ -374,7 +376,8 @@ export default function RecipesScreen() {
                       </Pressable>
                     </View>
                   </View>
-                </Pressable>
+                  </SpringPressable>
+                </FadeSlideIn>
               );
             })}
 

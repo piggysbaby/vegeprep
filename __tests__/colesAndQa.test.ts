@@ -14,11 +14,17 @@ import {
 import { askAiAboutRecipe } from '../src/services/geminiService';
 import { DEFAULT_USER_PREFERENCES, SUPPORTED_CUISINES } from '../src/types/models';
 
-describe('105+ Curated Catalog, Coles AU Pricing & Recipe Q&A', () => {
-  it('contains at least 100 unique, strictly vegetarian recipes spanning all 11 cuisines and 4 meal types', () => {
-    expect(SEED_RECIPES.length).toBeGreaterThanOrEqual(100);
+describe('150+ Curated Catalog, Unique Dish Photos, Coles AU Pricing & Recipe Q&A', () => {
+  it('contains at least 150 unique, strictly vegetarian recipes with individual photos spanning all 11 cuisines and 4 meal types', () => {
+    expect(SEED_RECIPES.length).toBeGreaterThanOrEqual(150);
     const ids = new Set(SEED_RECIPES.map((r) => r.id));
     expect(ids.size).toBe(SEED_RECIPES.length);
+
+    const imageUrls = new Set(SEED_RECIPES.map((r) => r.imageUrl));
+    expect(imageUrls.size).toBe(SEED_RECIPES.length);
+    for (const r of SEED_RECIPES) {
+      expect(r.imageUrl).toBe(`local://recipes/${r.id}`);
+    }
 
     const cuisines = new Set(SEED_RECIPES.map((r) => r.cuisine));
     for (const c of SUPPORTED_CUISINES) {

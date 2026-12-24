@@ -37,6 +37,7 @@ import {
   triggerSuccessHaptic,
 } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
+import { FadeSlideIn, PopPulse } from '../../src/components/ui/Motion';
 import { ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
 import { RecipeQaSection } from '../../src/components/recipes/RecipeQaSection';
 import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
@@ -118,76 +119,84 @@ export default function RecipeDetailScreen() {
         </View>
 
         <View style={styles.body}>
-          {/* Cuisine, Tags & Rating */}
-          <View style={styles.badgeWrap}>
-            <Badge label={recipe.cuisine} tone="sage" />
-            <Badge label="100% Vegetarian" tone="emerald" />
-            {recipe.tags.includes('vegan') ? <Badge label="Vegan" tone="emerald" /> : null}
-            {recipe.tags.includes('gluten-free') ? <Badge label="Gluten-Free" tone="amber" /> : null}
-            {stat && stat.averageRating > 0 ? (
-              <Badge
-                label={`${stat.averageRating.toFixed(1)} (${stat.ratings.length})`}
-                tone="terracotta"
-                icon={<Star size={11} color={colors.terracottaDark} fill={colors.terracottaDark} />}
-              />
-            ) : null}
-          </View>
-
-          <Text style={styles.title}>{recipe.title}</Text>
-          <Text style={styles.description}>{recipe.description}</Text>
-
-          {scheduledToast ? (
-            <View style={styles.toast}>
-              <Check size={15} color={colors.sage} />
-              <Text style={styles.toastText}>{scheduledToast}</Text>
+          <FadeSlideIn delay={30} distance={14}>
+            {/* Cuisine, Tags & Rating */}
+            <View style={styles.badgeWrap}>
+              <Badge label={recipe.cuisine} tone="sage" />
+              <Badge label="100% Vegetarian" tone="emerald" />
+              {recipe.tags.includes('vegan') ? <Badge label="Vegan" tone="emerald" /> : null}
+              {recipe.tags.includes('gluten-free') ? <Badge label="Gluten-Free" tone="amber" /> : null}
+              {stat && stat.averageRating > 0 ? (
+                <Badge
+                  label={`${stat.averageRating.toFixed(1)} (${stat.ratings.length})`}
+                  tone="terracotta"
+                  icon={<Star size={11} color={colors.terracottaDark} fill={colors.terracottaDark} />}
+                />
+              ) : null}
             </View>
-          ) : null}
+
+            <Text style={styles.title}>{recipe.title}</Text>
+            <Text style={styles.description}>{recipe.description}</Text>
+
+            {scheduledToast ? (
+              <View style={styles.toast}>
+                <Check size={15} color={colors.sage} />
+                <Text style={styles.toastText}>{scheduledToast}</Text>
+              </View>
+            ) : null}
+          </FadeSlideIn>
 
           {/* Time, Coles AUD Cost & Leftover Score Strip */}
-          <View style={styles.quickMetaRow}>
-            <View style={styles.quickMetaCell}>
-              <Clock size={16} color={colors.sage} />
-              <Text style={styles.quickMetaVal}>{totalTime} min</Text>
-              <Text style={styles.quickMetaSub}>
-                {recipe.prepTimeMinutes}m prep · {recipe.cookTimeMinutes}m cook
-              </Text>
+          <FadeSlideIn delay={90} distance={14}>
+            <View style={styles.quickMetaRow}>
+              <View style={styles.quickMetaCell}>
+                <Clock size={16} color={colors.sage} />
+                <Text style={styles.quickMetaVal}>{totalTime} min</Text>
+                <Text style={styles.quickMetaSub}>
+                  {recipe.prepTimeMinutes}m prep · {recipe.cookTimeMinutes}m cook
+                </Text>
+              </View>
+              <View style={styles.quickMetaDivider} />
+              <View style={styles.quickMetaCell}>
+                <DollarSign size={16} color={colors.emeraldText} />
+                <Text style={styles.quickMetaVal}>
+                  ~{formatAud(colesCost.perServingAud)}/serv
+                </Text>
+                <Text style={styles.quickMetaSub}>
+                  Coles est. {formatAud(scaledTotalAud)} ({servings}s)
+                </Text>
+              </View>
+              <View style={styles.quickMetaDivider} />
+              <View style={styles.quickMetaCell}>
+                <Repeat size={16} color={colors.terracotta} />
+                <Text style={styles.quickMetaVal}>
+                  Reheat {recipe.leftoverFriendlyScore}/5
+                </Text>
+                <Text style={styles.quickMetaSub}>Keeps {recipe.maxLeftoverDays}d chilled</Text>
+              </View>
             </View>
-            <View style={styles.quickMetaDivider} />
-            <View style={styles.quickMetaCell}>
-              <DollarSign size={16} color={colors.emeraldText} />
-              <Text style={styles.quickMetaVal}>
-                ~{formatAud(colesCost.perServingAud)}/serv
-              </Text>
-              <Text style={styles.quickMetaSub}>
-                Coles est. {formatAud(scaledTotalAud)} ({servings}s)
-              </Text>
-            </View>
-            <View style={styles.quickMetaDivider} />
-            <View style={styles.quickMetaCell}>
-              <Repeat size={16} color={colors.terracotta} />
-              <Text style={styles.quickMetaVal}>
-                Reheat {recipe.leftoverFriendlyScore}/5
-              </Text>
-              <Text style={styles.quickMetaSub}>Keeps {recipe.maxLeftoverDays}d chilled</Text>
-            </View>
-          </View>
+          </FadeSlideIn>
 
           {/* Nutrition Per Serving */}
-          <View style={styles.nutritionCard}>
-            <NutriCell label="Calories" value={`${recipe.nutritionPerServing.calories}`} />
-            <NutriCell label="Protein" value={`${recipe.nutritionPerServing.proteinGrams}g`} highlight />
-            <NutriCell label="Carbs" value={`${recipe.nutritionPerServing.carbsGrams}g`} />
-            <NutriCell label="Fat" value={`${recipe.nutritionPerServing.fatGrams}g`} />
-            <NutriCell label="Fiber" value={`${recipe.nutritionPerServing.fiberGrams}g`} />
-          </View>
+          <FadeSlideIn delay={150} distance={14}>
+            <View style={styles.nutritionCard}>
+              <NutriCell label="Calories" value={`${recipe.nutritionPerServing.calories}`} />
+              <NutriCell label="Protein" value={`${recipe.nutritionPerServing.proteinGrams}g`} highlight />
+              <NutriCell label="Carbs" value={`${recipe.nutritionPerServing.carbsGrams}g`} />
+              <NutriCell label="Fat" value={`${recipe.nutritionPerServing.fatGrams}g`} />
+              <NutriCell label="Fiber" value={`${recipe.nutritionPerServing.fiberGrams}g`} />
+            </View>
+          </FadeSlideIn>
 
           {/* Ask AI Chef About This Recipe */}
-          <RecipeQaSection
-            recipe={recipe}
-            scaledServings={servings}
-            preferences={userPreferences}
-            onOpenApiSetup={() => setApiSetupOpen(true)}
-          />
+          <FadeSlideIn delay={210} distance={14}>
+            <RecipeQaSection
+              recipe={recipe}
+              scaledServings={servings}
+              preferences={userPreferences}
+              onOpenApiSetup={() => setApiSetupOpen(true)}
+            />
+          </FadeSlideIn>
 
           {/* Ingredients with Interactive Serving Scaler & Coles Price */}
           <View style={styles.sectionCard}>
@@ -266,13 +275,15 @@ export default function RecipeDetailScreen() {
                     }}
                     style={[styles.stepCard, done && styles.stepCardDone]}
                   >
-                    <View style={[styles.stepNumCircle, done && styles.stepNumCircleDone]}>
-                      {done ? (
-                        <Check size={13} color={colors.surface} strokeWidth={3} />
-                      ) : (
-                        <Text style={styles.stepNumText}>{idx + 1}</Text>
-                      )}
-                    </View>
+                    <PopPulse triggerKey={done}>
+                      <View style={[styles.stepNumCircle, done && styles.stepNumCircleDone]}>
+                        {done ? (
+                          <Check size={13} color={colors.surface} strokeWidth={3} />
+                        ) : (
+                          <Text style={styles.stepNumText}>{idx + 1}</Text>
+                        )}
+                      </View>
+                    </PopPulse>
                     <Text style={[styles.stepText, done && styles.stepTextDone]}>{step}</Text>
                   </Pressable>
                 );

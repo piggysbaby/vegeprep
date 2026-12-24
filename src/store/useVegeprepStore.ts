@@ -33,6 +33,7 @@ function buildInitialState(): Omit<
   | 'lastFridgeScan'
   | 'geminiApiKey'
   | 'hasDismissedGuide'
+  | 'groceryListCleared'
   | 'hydrate'
   | 'toggleDayClosed'
   | 'toggleSlotSkipped'
@@ -48,6 +49,8 @@ function buildInitialState(): Omit<
   | 'addManualGroceryItem'
   | 'removeManualGroceryItem'
   | 'clearCheckedGroceries'
+  | 'clearEntireGroceryList'
+  | 'syncGroceriesFromPlan'
   | 'updatePreferences'
   | 'saveAiRecipe'
   | 'setLastFridgeScan'
@@ -93,6 +96,7 @@ export interface VegeprepStoreState {
   lastFridgeScan: FridgeScanResult | null;
   geminiApiKey: string;
   hasDismissedGuide: boolean;
+  groceryListCleared: boolean;
 
   hydrate: () => Promise<void>;
   toggleDayClosed: (date: string, reason?: string) => void;
@@ -114,6 +118,8 @@ export interface VegeprepStoreState {
   addManualGroceryItem: (name: string, quantity: number, unit: string, category: GroceryCategory) => void;
   removeManualGroceryItem: (itemId: string) => void;
   clearCheckedGroceries: () => void;
+  clearEntireGroceryList: () => void;
+  syncGroceriesFromPlan: () => void;
   updatePreferences: (patch: Partial<UserPreferences>, regeneratePlan?: boolean) => void;
   saveAiRecipe: (recipe: Recipe) => Recipe;
   setLastFridgeScan: (scan: FridgeScanResult | null) => void;
@@ -134,6 +140,7 @@ function persistSnapshot(state: VegeprepStoreState): void {
     planGenerationSeed: state.planGenerationSeed,
     geminiApiKey: state.geminiApiKey || undefined,
     hasDismissedGuide: state.hasDismissedGuide,
+    groceryListCleared: state.groceryListCleared,
   };
   void repository.saveState(snapshot);
 }
@@ -157,12 +164,14 @@ function updatePlanAndCascade(
 
   const recipeMap = new Map<string, Recipe>(state.recipes.map((r) => [r.id, r]));
   const reconciled = reconcileWeeklyPlanLeftovers(cloned, recipeMap);
-  const groceryItems = buildGroceryList(
-    reconciled,
-    state.recipes,
-    state.groceryItems,
-    state.userPreferences.householdSize
-  );
+  const groceryItems = state.groceryListCleared
+    ? state.groceryItems
+    : buildGroceryList(
+        reconciled,
+        state.recipes,
+        state.groceryItems,
+        state.userPreferences.householdSize
+      );
 
   return { weeklyPlan: reconciled, groceryItems };
 }
@@ -176,6 +185,7 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
   lastFridgeScan: null,
   geminiApiKey: '',
   hasDismissedGuide: false,
+  groceryListCleared: false,
 
   hydrate: async () => {
     const saved = await repository.loadState();
@@ -220,12 +230,15 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
           preferences: prefs,
           stats: preferenceStats,
         });
-    const groceryItems = buildGroceryList(
-      reconciledPlan,
-      mergedRecipes,
-      saved.groceryItems ?? [],
-      prefs.householdSize
-    );
+    const isCleared = Boolean(saved.groceryListCleared);
+    const groceryItems = isCleared
+      ? (saved.groceryItems ?? []).filter((i) => i.isManualItem)
+      : buildGroceryList(
+          reconciledPlan,
+          mergedRecipes,
+          saved.groceryItems ?? [],
+          prefs.householdSize
+        );
 
     set({
       recipes: mergedRecipes,
@@ -238,6 +251,7 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
       planGenerationSeed: saved.planGenerationSeed ?? 1,
       geminiApiKey: saved.geminiApiKey ?? '',
       hasDismissedGuide: Boolean(saved.hasDismissedGuide),
+      groceryListCleared: isCleared,
       isHydrated: true,
     });
   },
@@ -525,12 +539,14 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
         isManualItem: true,
         sourceRecipes: [],
       };
-      const groceryItems = buildGroceryList(
-        state.weeklyPlan,
-        state.recipes,
-        [...state.groceryItems, manual],
-        state.userPreferences.householdSize
-      );
+      const groceryItems = state.groceryListCleared
+        ? [...state.groceryItems, manual]
+        : buildGroceryList(
+            state.weeklyPlan,
+            state.recipes,
+            [...state.groceryItems, manual],
+            state.userPreferences.householdSize
+          );
       const next = { ...state, groceryItems };
       persistSnapshot(next);
       return { groceryItems };
@@ -554,6 +570,29 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
       const next = { ...state, groceryItems };
       persistSnapshot(next);
       return { groceryItems };
+    });
+  },
+
+  clearEntireGroceryList: () => {
+    set((state) => {
+      const next = { ...state, groceryItems: [], groceryListCleared: true };
+      persistSnapshot(next);
+      return { groceryItems: [], groceryListCleared: true };
+    });
+  },
+
+  syncGroceriesFromPlan: () => {
+    set((state) => {
+      const manualItems = state.groceryItems.filter((i) => i.isManualItem);
+      const groceryItems = buildGroceryList(
+        state.weeklyPlan,
+        state.recipes,
+        manualItems,
+        state.userPreferences.householdSize
+      );
+      const next = { ...state, groceryItems, groceryListCleared: false };
+      persistSnapshot(next);
+      return { groceryItems, groceryListCleared: false };
     });
   },
 

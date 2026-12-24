@@ -35,11 +35,11 @@ import { estimateRecipeCostAud, formatAud } from '../../src/data/colesPrices';
 import {
   analyzeFridgePhotoAndSuggestRecipes,
   isLiveGeminiConfigured,
-  SAMPLE_FRIDGE_PRESETS,
 } from '../../src/services/geminiService';
 import { checkTextIsVegetarian } from '../../src/domain/vegetarianGuard';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
+import { FadeSlideIn } from '../../src/components/ui/Motion';
 import { ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
 import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
 
@@ -219,111 +219,91 @@ export default function SnapFridgeScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Header */}
-        <View style={styles.headerBlock}>
-          <View style={styles.kickerRow}>
-            <Sparkles size={14} color={colors.sage} />
-            <Text style={styles.kicker}>
-              {liveAiReady
-                ? 'GEMINI VISION + NANO BANANA ACTIVE'
-                : 'SMART FRIDGE DISCOVERY · 100% VEGETARIAN'}
-            </Text>
-          </View>
-          <Text style={styles.pageTitle}>Snap Your Fridge</Text>
-          <Text style={styles.subtitle}>
-            Take a photo of your fridge or tap a sample below to find vegetarian dishes using what
-            you already have.
-          </Text>
-        </View>
-
-        {/* 1-Tap Gemini & Nano Banana API Setup Card */}
-        <Pressable
-          onPress={() => {
-            triggerSelectionHaptic();
-            setApiSetupOpen(true);
-          }}
-          style={({ pressed }) => [
-            styles.apiBannerCard,
-            liveAiReady && styles.apiBannerCardLive,
-            pressed && { opacity: 0.88 },
-          ]}
-        >
-          <View style={styles.apiBannerIcon}>
-            <KeyRound size={17} color={liveAiReady ? colors.sage : colors.terracottaDark} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.apiBannerTitle}>
-              {liveAiReady
-                ? 'Gemini Vision & Nano Banana Connected'
-                : 'Connect Gemini & Nano Banana API'}
-            </Text>
-            <Text style={styles.apiBannerSub}>
-              {liveAiReady
-                ? 'Live photo scanning & AI dish photography are active · Tap to manage'
-                : 'Tap to add your free Google AI Studio key for live fridge vision & dish photos'}
-            </Text>
-          </View>
-          <Badge label={liveAiReady ? 'Live' : 'Setup'} tone={liveAiReady ? 'emerald' : 'terracotta'} />
-        </Pressable>
-
-        {/* Hero Capture Card */}
-        <View style={styles.captureCard}>
-          {lastFridgeScan?.photoUri ? (
-            <Image source={{ uri: lastFridgeScan.photoUri }} style={styles.capturedPreview} />
-          ) : (
-            <View style={styles.captureVisual}>
-              <View style={styles.captureIconRing}>
-                <Camera size={32} color={colors.sage} />
-              </View>
-              <Text style={styles.captureHeading}>Zero food waste, zero guesswork</Text>
-              <Text style={styles.captureSub}>
-                Detects produce, tofu, eggs, dairy, herbs & grains. Automatically ignores any
-                non-vegetarian items.
+        <FadeSlideIn delay={0}>
+          <View style={styles.headerBlock}>
+            <View style={styles.kickerRow}>
+              <Sparkles size={14} color={colors.sage} />
+              <Text style={styles.kicker}>
+                {liveAiReady
+                  ? 'GEMINI VISION + NANO BANANA ACTIVE'
+                  : 'SMART FRIDGE DISCOVERY · 100% VEGETARIAN'}
               </Text>
             </View>
-          )}
-
-          <View style={styles.captureActions}>
-            <EditorialButton
-              label={Platform.OS === 'web' ? 'Upload Fridge Photo' : 'Take Fridge Photo'}
-              variant="primary"
-              icon={<Camera size={16} color={colors.surface} />}
-              onPress={handleOpenCamera}
-              style={{ flex: 1 }}
-            />
-            <EditorialButton
-              label="Library"
-              variant="secondary"
-              icon={<ImageIcon size={16} color={colors.ink} />}
-              onPress={handlePickFromLibrary}
-            />
+            <Text style={styles.pageTitle}>Snap Your Fridge</Text>
+            <Text style={styles.subtitle}>
+              Photograph your open fridge or pick a photo from your library to find strictly
+              vegetarian recipes using what you already have.
+            </Text>
           </View>
-        </View>
+        </FadeSlideIn>
 
-        {/* Instant Sample Fridge Presets */}
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>OR TRY A SAMPLE FRIDGE SCAN</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 10, paddingRight: spacing.lg }}
+        {/* 1-Tap Gemini & Nano Banana API Setup Card */}
+        <FadeSlideIn delay={70}>
+          <Pressable
+            onPress={() => {
+              triggerSelectionHaptic();
+              setApiSetupOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.apiBannerCard,
+              liveAiReady && styles.apiBannerCardLive,
+              pressed && { opacity: 0.88 },
+            ]}
           >
-            {SAMPLE_FRIDGE_PRESETS.map((preset) => (
-              <Pressable
-                key={preset.id}
-                onPress={() => {
-                  triggerSelectionHaptic();
-                  void runAnalysis({ manualIngredients: preset.ingredients });
-                }}
-                style={({ pressed }) => [styles.presetCard, pressed && { opacity: 0.85 }]}
-              >
-                <Text style={styles.presetTitle}>{preset.label}</Text>
-                <Text style={styles.presetSub} numberOfLines={2}>
-                  {preset.subtitle}
+            <View style={styles.apiBannerIcon}>
+              <KeyRound size={17} color={liveAiReady ? colors.sage : colors.terracottaDark} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.apiBannerTitle}>
+                {liveAiReady
+                  ? 'Gemini Vision & Nano Banana Connected'
+                  : 'Connect Gemini & Nano Banana API'}
+              </Text>
+              <Text style={styles.apiBannerSub}>
+                {liveAiReady
+                  ? 'Live photo scanning & AI dish photography are active · Tap to manage'
+                  : 'Tap to add your free Google AI Studio key for live fridge vision & dish photos'}
+              </Text>
+            </View>
+            <Badge label={liveAiReady ? 'Live' : 'Setup'} tone={liveAiReady ? 'emerald' : 'terracotta'} />
+          </Pressable>
+        </FadeSlideIn>
+
+        {/* Hero Capture Card */}
+        <FadeSlideIn delay={140}>
+          <View style={styles.captureCard}>
+            {lastFridgeScan?.photoUri ? (
+              <Image source={{ uri: lastFridgeScan.photoUri }} style={styles.capturedPreview} />
+            ) : (
+              <View style={styles.captureVisual}>
+                <View style={styles.captureIconRing}>
+                  <Camera size={32} color={colors.sage} />
+                </View>
+                <Text style={styles.captureHeading}>Zero food waste, zero guesswork</Text>
+                <Text style={styles.captureSub}>
+                  Detects produce, tofu, eggs, dairy, herbs & grains. Automatically ignores any
+                  non-vegetarian items.
                 </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
+              </View>
+            )}
+
+            <View style={styles.captureActions}>
+              <EditorialButton
+                label={Platform.OS === 'web' ? 'Upload Fridge Photo' : 'Take Fridge Photo'}
+                variant="primary"
+                icon={<Camera size={16} color={colors.surface} />}
+                onPress={handleOpenCamera}
+                style={{ flex: 1 }}
+              />
+              <EditorialButton
+                label="Library"
+                variant="secondary"
+                icon={<ImageIcon size={16} color={colors.ink} />}
+                onPress={handlePickFromLibrary}
+              />
+            </View>
+          </View>
+        </FadeSlideIn>
 
         {/* Loading State */}
         {analyzing ? (

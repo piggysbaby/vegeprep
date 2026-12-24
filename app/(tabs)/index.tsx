@@ -42,6 +42,7 @@ import {
 } from '../../src/domain/leftoverEngine';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
+import { FadeSlideIn, SpringPressable } from '../../src/components/ui/Motion';
 import { CloseDaySheet, RatingSheet, SlotActionsSheet } from '../../src/components/plan/MealModals';
 
 export default function PlanScreen() {
@@ -317,7 +318,7 @@ export default function PlanScreen() {
 
         {/* Meal Slots for Selected Day */}
         <View style={{ gap: spacing.md }}>
-          {selectedDay.slots.map((slot) => {
+          {selectedDay.slots.map((slot, slotIdx) => {
             const recipe = slot.recipeId ? recipeMap.get(slot.recipeId) : undefined;
             const linkedChildren = !slot.isLeftover
               ? getLinkedLeftoversForCookSlot(weeklyPlan, slot.id)
@@ -328,33 +329,38 @@ export default function PlanScreen() {
                 : undefined;
 
             return (
-              <MealSlotCard
-                key={slot.id}
-                slot={slot}
-                recipe={recipe}
-                linkedChildren={linkedChildren}
-                parentSlot={parentSlot}
-                onOpenRecipe={() => {
-                  if (recipe) router.push(`/recipe/${recipe.id}`);
-                }}
-                onOpenActions={() => {
-                  triggerSelectionHaptic();
-                  setActiveSlotForActions(slot);
-                }}
-                onQuickRate={() => {
-                  triggerSelectionHaptic();
-                  setActiveSlotForRating(slot);
-                }}
-                onQuickSkip={() => {
-                  triggerLightHaptic();
-                  toggleSlotSkipped(slot.id);
-                  showToast(
-                    slot.status === 'skipped'
-                      ? `${slot.dayOfWeek} ${slot.mealType} restored · Groceries updated`
-                      : `${slot.dayOfWeek} ${slot.mealType} skipped · Groceries updated`
-                  );
-                }}
-              />
+              <FadeSlideIn
+                key={`${selectedDay.date}-${slot.id}`}
+                delay={slotIdx * 70}
+                distance={14}
+              >
+                <MealSlotCard
+                  slot={slot}
+                  recipe={recipe}
+                  linkedChildren={linkedChildren}
+                  parentSlot={parentSlot}
+                  onOpenRecipe={() => {
+                    if (recipe) router.push(`/recipe/${recipe.id}`);
+                  }}
+                  onOpenActions={() => {
+                    triggerSelectionHaptic();
+                    setActiveSlotForActions(slot);
+                  }}
+                  onQuickRate={() => {
+                    triggerSelectionHaptic();
+                    setActiveSlotForRating(slot);
+                  }}
+                  onQuickSkip={() => {
+                    triggerLightHaptic();
+                    toggleSlotSkipped(slot.id);
+                    showToast(
+                      slot.status === 'skipped'
+                        ? `${slot.dayOfWeek} ${slot.mealType} restored · Coles groceries updated`
+                        : `${slot.dayOfWeek} ${slot.mealType} skipped · Coles groceries updated`
+                    );
+                  }}
+                />
+              </FadeSlideIn>
             );
           })}
         </View>

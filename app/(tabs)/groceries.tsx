@@ -17,6 +17,7 @@ import {
   EyeOff,
   Home,
   Plus,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShoppingBasket,
@@ -27,7 +28,6 @@ import { useVegeprepStore } from '../../src/store/useVegeprepStore';
 import {
   GROCERY_AISLE_ORDER,
   GroceryCategory,
-  GroceryItem,
 } from '../../src/types/models';
 import { estimateGroceryItemColesAud, formatAud } from '../../src/data/colesPrices';
 import { formatQuantity } from '../../src/domain/unitNormalizer';
@@ -42,23 +42,35 @@ import {
   EditorialButton,
   EmptyState,
 } from '../../src/components/ui/Primitives';
+import {
+  AnimatedProgressBar,
+  FadeSlideIn,
+  PopPulse,
+  SpringPressable,
+} from '../../src/components/ui/Motion';
 
 const MANUAL_UNITS = ['whole', 'g', 'ml', 'cup', 'can', 'bunch', 'package'];
 
 export default function GroceriesScreen() {
   const groceryItems = useVegeprepStore((s) => s.groceryItems);
+  const groceryListCleared = useVegeprepStore((s) => s.groceryListCleared);
   const userPreferences = useVegeprepStore((s) => s.userPreferences);
   const toggleGroceryChecked = useVegeprepStore((s) => s.toggleGroceryChecked);
   const toggleGroceryPantry = useVegeprepStore((s) => s.toggleGroceryPantry);
   const addManualGroceryItem = useVegeprepStore((s) => s.addManualGroceryItem);
   const removeManualGroceryItem = useVegeprepStore((s) => s.removeManualGroceryItem);
   const clearCheckedGroceries = useVegeprepStore((s) => s.clearCheckedGroceries);
+  const clearEntireGroceryList = useVegeprepStore((s) => s.clearEntireGroceryList);
+  const syncGroceriesFromPlan = useVegeprepStore((s) => s.syncGroceriesFromPlan);
   const updatePreferences = useVegeprepStore((s) => s.updatePreferences);
 
   const [collapsedAisles, setCollapsedAisles] = useState<Record<string, boolean>>({});
   const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({});
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [quickItemName, setQuickItemName] = useState('');
 
+  // Detailed manual item modal state
   const [itemName, setItemName] = useState('');
   const [itemQty, setItemQty] = useState('1');
   const [itemUnit, setItemUnit] = useState('whole');
@@ -119,6 +131,14 @@ export default function GroceriesScreen() {
     };
   }, [pricedItems]);
 
+  const handleQuickAdd = () => {
+    const trimmed = quickItemName.trim();
+    if (!trimmed) return;
+    addManualGroceryItem(trimmed, 1, 'whole', 'Produce');
+    triggerSuccessHaptic();
+    setQuickItemName('');
+  };
+
   const handleShareList = async () => {
     const lines: string[] = [
       `vegeprep Weekly Coles List (~${formatAud(stats.remainingColesAud)} AUD est.)`,
@@ -166,284 +186,390 @@ export default function GroceriesScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Header */}
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>COLES AU ESTIMATE · AUTO-SYNCED</Text>
-            <Text style={styles.pageTitle}>Groceries</Text>
+        <FadeSlideIn delay={0}>
+          <View style={styles.headerRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.kicker}>
+                {groceryListCleared ? 'FRESH CUSTOM LIST · COLES AU' : 'COLES AU ESTIMATE · SYNCED'}
+              </Text>
+              <Text style={styles.pageTitle}>Groceries</Text>
+            </View>
+            <View style={styles.headerActions}>
+              <SpringPressable
+                onPress={handleShareList}
+                style={styles.iconBtn}
+                accessibilityLabel="Share grocery list"
+              >
+                <Share2 size={18} color={colors.ink} />
+              </SpringPressable>
+              <EditorialButton
+                label="Details +"
+                variant="primary"
+                compact
+                icon={<Plus size={14} color={colors.surface} />}
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setAddModalOpen(true);
+                }}
+              />
+            </View>
           </View>
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={handleShareList}
-              style={styles.iconBtn}
-              accessibilityLabel="Share grocery list"
-            >
-              <Share2 size={18} color={colors.ink} />
-            </Pressable>
-            <EditorialButton
-              label="Add Item"
-              variant="primary"
-              compact
-              icon={<Plus size={14} color={colors.surface} />}
-              onPress={() => {
-                triggerSelectionHaptic();
-                setAddModalOpen(true);
-              }}
+        </FadeSlideIn>
+
+        {/* Fast 1-Tap Inline Quick-Add Bar */}
+        <FadeSlideIn delay={50}>
+          <View style={styles.quickAddRow}>
+            <TextInput
+              value={quickItemName}
+              onChangeText={setQuickItemName}
+              onSubmitEditing={handleQuickAdd}
+              placeholder="Quick add item (e.g. oat milk, tofu, avocado)..."
+              placeholderTextColor={colors.mutedText}
+              style={styles.quickAddInput}
             />
+            <SpringPressable
+              onPress={handleQuickAdd}
+              disabled={!quickItemName.trim()}
+              style={[styles.quickAddBtn, !quickItemName.trim() && { opacity: 0.45 }]}
+              accessibilityLabel="Quick add item"
+            >
+              <Plus size={18} color={colors.surface} />
+            </SpringPressable>
           </View>
-        </View>
+        </FadeSlideIn>
 
         {/* Coles Budget & Cart Progress Card */}
-        <View style={styles.progressCard}>
-          <View style={styles.colesHeroRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.colesKicker}>EST. COLES CHECKOUT (AUD)</Text>
-              <Text style={styles.colesTotal}>{formatAud(stats.totalColesAud)}</Text>
-              <Text style={styles.progressSub}>
-                {formatAud(stats.remainingColesAud)} left to buy · {stats.remaining} of{' '}
-                {stats.total} items remaining
-              </Text>
+        <FadeSlideIn delay={100}>
+          <View style={styles.progressCard}>
+            <View style={styles.colesHeroRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.colesKicker}>EST. COLES CHECKOUT (AUD)</Text>
+                <Text style={styles.colesTotal}>{formatAud(stats.totalColesAud)}</Text>
+                <Text style={styles.progressSub}>
+                  {formatAud(stats.remainingColesAud)} left to buy · {stats.remaining} of{' '}
+                  {stats.total} items remaining
+                </Text>
+              </View>
+              <View style={styles.pctBadge}>
+                <Text style={styles.progressPct}>{stats.pct}%</Text>
+                <Text style={styles.pctSub}>done</Text>
+              </View>
             </View>
-            <View style={styles.pctBadge}>
-              <Text style={styles.progressPct}>{stats.pct}%</Text>
-              <Text style={styles.pctSub}>done</Text>
-            </View>
-          </View>
 
-          <View style={styles.progressTrack}>
-            <View style={[styles.progressFill, { width: `${stats.pct}%` }]} />
-          </View>
+            <AnimatedProgressBar
+              progressPct={stats.pct}
+              trackColor={colors.stoneLight}
+              fillColor={colors.sage}
+              height={8}
+            />
 
-          <Text style={styles.helperHint}>
-            Tap any item to see which meals use it & its Coles shelf price. Tap “Have” if it’s
-            already in your kitchen to subtract it from your total.
-          </Text>
+            <View style={styles.toolbarRow}>
+              {groceryItems.length > 0 ? (
+                <SpringPressable
+                  onPress={() => {
+                    triggerSelectionHaptic();
+                    setClearConfirmOpen(true);
+                  }}
+                  style={[styles.toolPill, styles.toolPillDanger]}
+                >
+                  <Trash2 size={13} color={colors.dangerText} />
+                  <Text style={[styles.toolPillText, { color: colors.dangerText }]}>
+                    Reset / Clear List
+                  </Text>
+                </SpringPressable>
+              ) : null}
 
-          <View style={styles.toolbarRow}>
-            <Pressable
-              onPress={() => {
-                triggerSelectionHaptic();
-                updatePreferences({
-                  hidePantryStaplesInGroceries: !userPreferences.hidePantryStaplesInGroceries,
-                });
-              }}
-              style={[
-                styles.toolPill,
-                userPreferences.hidePantryStaplesInGroceries && styles.toolPillActive,
-              ]}
-            >
-              {userPreferences.hidePantryStaplesInGroceries ? (
-                <EyeOff size={13} color={colors.sage} />
+              {groceryListCleared ? (
+                <SpringPressable
+                  onPress={() => {
+                    triggerSuccessHaptic();
+                    syncGroceriesFromPlan();
+                  }}
+                  style={[styles.toolPill, styles.toolPillActive]}
+                >
+                  <RefreshCw size={13} color={colors.sage} />
+                  <Text style={[styles.toolPillText, { color: colors.sage }]}>
+                    Sync from Meal Plan
+                  </Text>
+                </SpringPressable>
               ) : (
-                <Eye size={13} color={colors.inkSecondary} />
+                <SpringPressable
+                  onPress={() => {
+                    triggerSelectionHaptic();
+                    updatePreferences({
+                      hidePantryStaplesInGroceries: !userPreferences.hidePantryStaplesInGroceries,
+                    });
+                  }}
+                  style={[
+                    styles.toolPill,
+                    userPreferences.hidePantryStaplesInGroceries && styles.toolPillActive,
+                  ]}
+                >
+                  {userPreferences.hidePantryStaplesInGroceries ? (
+                    <EyeOff size={13} color={colors.sage} />
+                  ) : (
+                    <Eye size={13} color={colors.inkSecondary} />
+                  )}
+                  <Text
+                    style={[
+                      styles.toolPillText,
+                      userPreferences.hidePantryStaplesInGroceries && { color: colors.sage },
+                    ]}
+                  >
+                    {userPreferences.hidePantryStaplesInGroceries
+                      ? 'Oils & Spices Hidden'
+                      : 'Hide Oils & Spices'}
+                  </Text>
+                </SpringPressable>
               )}
-              <Text
-                style={[
-                  styles.toolPillText,
-                  userPreferences.hidePantryStaplesInGroceries && { color: colors.sage },
-                ]}
-              >
-                {userPreferences.hidePantryStaplesInGroceries
-                  ? 'Oils & Spices Hidden'
-                  : 'Hide Oils & Spices'}
-              </Text>
-            </Pressable>
 
-            {stats.completed > 0 ? (
-              <Pressable
-                onPress={() => {
-                  triggerLightHaptic();
-                  clearCheckedGroceries();
-                }}
-                style={styles.toolPill}
-              >
-                <RotateCcw size={13} color={colors.inkSecondary} />
-                <Text style={styles.toolPillText}>Reset Checks</Text>
-              </Pressable>
-            ) : null}
+              {stats.completed > 0 ? (
+                <SpringPressable
+                  onPress={() => {
+                    triggerLightHaptic();
+                    clearCheckedGroceries();
+                  }}
+                  style={styles.toolPill}
+                >
+                  <RotateCcw size={13} color={colors.inkSecondary} />
+                  <Text style={styles.toolPillText}>Uncheck All</Text>
+                </SpringPressable>
+              ) : null}
+            </View>
           </View>
-        </View>
+        </FadeSlideIn>
 
         {/* Aisle Sections */}
         {groupedByAisle.length === 0 ? (
-          <EmptyState
-            icon={<ShoppingBasket size={24} color={colors.sage} />}
-            title="Your Coles basket is empty"
-            subtitle="All days are currently closed or no active meals are scheduled. Reopen a day on the Plan tab or add manual items."
-            action={
-              <EditorialButton
-                label="Add Manual Item"
-                icon={<Plus size={15} color={colors.surface} />}
-                onPress={() => setAddModalOpen(true)}
-              />
-            }
-          />
+          <FadeSlideIn delay={140}>
+            <EmptyState
+              icon={<ShoppingBasket size={24} color={colors.sage} />}
+              title="Fresh empty grocery list!"
+              subtitle="Use the Quick Add bar above to type in just what you need at Coles, or tap below to pull ingredients from your weekly meal plan."
+              action={
+                <View style={{ flexDirection: 'row', gap: 10 }}>
+                  <EditorialButton
+                    label="Add Item"
+                    variant="primary"
+                    compact
+                    icon={<Plus size={14} color={colors.surface} />}
+                    onPress={() => setAddModalOpen(true)}
+                  />
+                  <EditorialButton
+                    label="Sync from Plan"
+                    variant="secondary"
+                    compact
+                    icon={<RefreshCw size={14} color={colors.sage} />}
+                    onPress={() => {
+                      triggerSuccessHaptic();
+                      syncGroceriesFromPlan();
+                    }}
+                  />
+                </View>
+              }
+            />
+          </FadeSlideIn>
         ) : (
           <View style={{ gap: spacing.md }}>
-            {groupedByAisle.map(({ category, items, aisleAud }) => {
+            {groupedByAisle.map(({ category, items, aisleAud }, aisleIdx) => {
               const collapsed = Boolean(collapsedAisles[category]);
               const remainingInAisle = items.filter(
                 (e) => !e.item.checked && !e.item.alreadyHaveInPantry
               ).length;
 
               return (
-                <View key={category} style={styles.aisleCard}>
-                  <Pressable
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      setCollapsedAisles((prev) => ({ ...prev, [category]: !prev[category] }));
-                    }}
-                    style={styles.aisleHeader}
-                  >
-                    <View style={styles.aisleHeaderLeft}>
-                      {collapsed ? (
-                        <ChevronRight size={17} color={colors.sage} />
-                      ) : (
-                        <ChevronDown size={17} color={colors.sage} />
-                      )}
-                      <Text style={styles.aisleTitle}>{category}</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.aislePrice}>{formatAud(aisleAud)}</Text>
-                      <Badge
-                        label={remainingInAisle === 0 ? 'Done' : `${remainingInAisle} left`}
-                        tone={remainingInAisle === 0 ? 'emerald' : 'stone'}
-                      />
-                    </View>
-                  </Pressable>
+                <FadeSlideIn key={category} delay={Math.min(260, 120 + aisleIdx * 35)}>
+                  <View style={styles.aisleCard}>
+                    <Pressable
+                      onPress={() => {
+                        triggerSelectionHaptic();
+                        setCollapsedAisles((prev) => ({ ...prev, [category]: !prev[category] }));
+                      }}
+                      style={styles.aisleHeader}
+                    >
+                      <View style={styles.aisleHeaderLeft}>
+                        {collapsed ? (
+                          <ChevronRight size={17} color={colors.sage} />
+                        ) : (
+                          <ChevronDown size={17} color={colors.sage} />
+                        )}
+                        <Text style={styles.aisleTitle}>{category}</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text style={styles.aislePrice}>{formatAud(aisleAud)}</Text>
+                        <Badge
+                          label={remainingInAisle === 0 ? 'Done' : `${remainingInAisle} left`}
+                          tone={remainingInAisle === 0 ? 'emerald' : 'stone'}
+                        />
+                      </View>
+                    </Pressable>
 
-                  {!collapsed ? (
-                    <View style={styles.aisleList}>
-                      {items.map(({ item, estimatedAud, shelfLabel }, idx) => {
-                        const isDone = item.checked || item.alreadyHaveInPantry;
-                        const expanded = Boolean(expandedItemIds[item.id]);
+                    {!collapsed ? (
+                      <View style={styles.aisleList}>
+                        {items.map(({ item, estimatedAud, shelfLabel }, idx) => {
+                          const isDone = item.checked || item.alreadyHaveInPantry;
+                          const expanded = Boolean(expandedItemIds[item.id]);
 
-                        return (
-                          <View
-                            key={item.id}
-                            style={[styles.itemWrap, idx > 0 && styles.itemDivider]}
-                          >
-                            <View style={styles.itemRow}>
-                              <Pressable
-                                onPress={() => {
-                                  triggerLightHaptic();
-                                  toggleGroceryChecked(item.id);
-                                }}
-                                style={[styles.checkbox, isDone && styles.checkboxChecked]}
-                                accessibilityRole="checkbox"
-                                accessibilityState={{ checked: isDone }}
-                              >
-                                {isDone ? (
-                                  <Check size={14} color={colors.surface} strokeWidth={3} />
-                                ) : null}
-                              </Pressable>
-
-                              <Pressable
-                                onPress={() =>
-                                  setExpandedItemIds((prev) => ({
-                                    ...prev,
-                                    [item.id]: !prev[item.id],
-                                  }))
-                                }
-                                style={styles.itemMain}
-                              >
-                                <View style={styles.itemTitleRow}>
-                                  <Text
-                                    style={[styles.itemName, isDone && styles.itemNameDone]}
-                                    numberOfLines={1}
+                          return (
+                            <View
+                              key={item.id}
+                              style={[styles.itemWrap, idx > 0 && styles.itemDivider]}
+                            >
+                              <View style={styles.itemRow}>
+                                <PopPulse triggerKey={isDone}>
+                                  <Pressable
+                                    onPress={() => {
+                                      triggerLightHaptic();
+                                      toggleGroceryChecked(item.id);
+                                    }}
+                                    style={[styles.checkbox, isDone && styles.checkboxChecked]}
+                                    accessibilityRole="checkbox"
+                                    accessibilityState={{ checked: isDone }}
                                   >
-                                    {item.displayName}
-                                  </Text>
-                                  <Text
-                                    style={[
-                                      styles.itemPriceTag,
-                                      item.alreadyHaveInPantry && styles.itemNameDone,
-                                    ]}
-                                  >
-                                    ~{formatAud(estimatedAud)}
-                                  </Text>
-                                </View>
-                                <Text style={styles.itemQty}>
-                                  {formatQuantity(item.totalQuantity, item.unit)}
-                                  {item.sourceRecipes.length > 0
-                                    ? ` · ${item.sourceRecipes.length} ${
-                                        item.sourceRecipes.length === 1 ? 'meal' : 'meals'
-                                      }`
-                                    : ' · Added manually'}
-                                </Text>
-                              </Pressable>
+                                    {isDone ? (
+                                      <Check size={14} color={colors.surface} strokeWidth={3} />
+                                    ) : null}
+                                  </Pressable>
+                                </PopPulse>
 
-                              {item.isManualItem ? (
                                 <Pressable
-                                  onPress={() => {
-                                    triggerLightHaptic();
-                                    removeManualGroceryItem(item.id);
-                                  }}
-                                  style={styles.pantryBtn}
-                                  accessibilityLabel="Remove manual item"
+                                  onPress={() =>
+                                    setExpandedItemIds((prev) => ({
+                                      ...prev,
+                                      [item.id]: !prev[item.id],
+                                    }))
+                                  }
+                                  style={styles.itemMain}
                                 >
-                                  <Trash2 size={15} color={colors.mutedText} />
-                                </Pressable>
-                              ) : (
-                                <Pressable
-                                  onPress={() => {
-                                    triggerSelectionHaptic();
-                                    toggleGroceryPantry(item.id);
-                                  }}
-                                  style={[
-                                    styles.pantryBtn,
-                                    item.alreadyHaveInPantry && styles.pantryBtnActive,
-                                  ]}
-                                  accessibilityLabel="Mark as already have at home"
-                                >
-                                  <Home
-                                    size={13}
-                                    color={
-                                      item.alreadyHaveInPantry ? colors.sage : colors.mutedText
-                                    }
-                                  />
-                                  <Text
-                                    style={[
-                                      styles.pantryBtnText,
-                                      item.alreadyHaveInPantry && { color: colors.sage },
-                                    ]}
-                                  >
-                                    {item.alreadyHaveInPantry ? 'At Home' : 'Have'}
+                                  <View style={styles.itemTitleRow}>
+                                    <Text
+                                      style={[styles.itemName, isDone && styles.itemNameDone]}
+                                      numberOfLines={1}
+                                    >
+                                      {item.displayName}
+                                    </Text>
+                                    <Text
+                                      style={[
+                                        styles.itemPriceTag,
+                                        item.alreadyHaveInPantry && styles.itemNameDone,
+                                      ]}
+                                    >
+                                      ~{formatAud(estimatedAud)}
+                                    </Text>
+                                  </View>
+                                  <Text style={styles.itemQty}>
+                                    {formatQuantity(item.totalQuantity, item.unit)}
+                                    {item.sourceRecipes.length > 0
+                                      ? ` · ${item.sourceRecipes.length} ${
+                                          item.sourceRecipes.length === 1 ? 'meal' : 'meals'
+                                        }`
+                                      : ' · Custom item'}
                                   </Text>
                                 </Pressable>
-                              )}
-                            </View>
 
-                            {expanded ? (
-                              <View style={styles.provenanceBox}>
-                                <Text style={styles.shelfPriceLine}>Coles shelf ref: {shelfLabel}</Text>
-                                {item.sourceRecipes.map((src, sIdx) => (
-                                  <Text
-                                    key={`${src.recipeId}-${src.dayOfWeek}-${sIdx}`}
-                                    style={styles.provenanceLine}
+                                {item.isManualItem ? (
+                                  <Pressable
+                                    onPress={() => {
+                                      triggerLightHaptic();
+                                      removeManualGroceryItem(item.id);
+                                    }}
+                                    style={styles.pantryBtn}
+                                    accessibilityLabel="Remove item"
                                   >
-                                    • {src.dayOfWeek}: {src.recipeTitle} (
-                                    {formatQuantity(src.quantityContribution, item.unit)})
-                                  </Text>
-                                ))}
+                                    <Trash2 size={15} color={colors.mutedText} />
+                                  </Pressable>
+                                ) : (
+                                  <Pressable
+                                    onPress={() => {
+                                      triggerSelectionHaptic();
+                                      toggleGroceryPantry(item.id);
+                                    }}
+                                    style={[
+                                      styles.pantryBtn,
+                                      item.alreadyHaveInPantry && styles.pantryBtnActive,
+                                    ]}
+                                    accessibilityLabel="Mark as already have at home"
+                                  >
+                                    <Home
+                                      size={13}
+                                      color={
+                                        item.alreadyHaveInPantry ? colors.sage : colors.mutedText
+                                      }
+                                    />
+                                    <Text
+                                      style={[
+                                        styles.pantryBtnText,
+                                        item.alreadyHaveInPantry && { color: colors.sage },
+                                      ]}
+                                    >
+                                      {item.alreadyHaveInPantry ? 'At Home' : 'Have'}
+                                    </Text>
+                                  </Pressable>
+                                )}
                               </View>
-                            ) : null}
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                </View>
+
+                              {expanded ? (
+                                <View style={styles.provenanceBox}>
+                                  <Text style={styles.shelfPriceLine}>
+                                    Coles shelf ref: {shelfLabel}
+                                  </Text>
+                                  {item.sourceRecipes.map((src, sIdx) => (
+                                    <Text
+                                      key={`${src.recipeId}-${src.dayOfWeek}-${sIdx}`}
+                                      style={styles.provenanceLine}
+                                    >
+                                      • {src.dayOfWeek}: {src.recipeTitle} (
+                                      {formatQuantity(src.quantityContribution, item.unit)})
+                                    </Text>
+                                  ))}
+                                </View>
+                              ) : null}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+                  </View>
+                </FadeSlideIn>
               );
             })}
           </View>
         )}
       </ScrollView>
 
-      {/* Add Manual Item Sheet */}
+      {/* Clear / Reset Grocery List Confirmation Sheet */}
+      <BottomSheetModal
+        visible={clearConfirmOpen}
+        title="Reset Grocery List?"
+        subtitle="Clears all items currently on your list so you can start completely fresh and add just the new stuff you need. You can re-sync from your Meal Plan anytime."
+        onClose={() => setClearConfirmOpen(false)}
+      >
+        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <EditorialButton
+            label="Cancel"
+            variant="secondary"
+            onPress={() => setClearConfirmOpen(false)}
+            style={{ flex: 1 }}
+          />
+          <EditorialButton
+            label="Clear Everything"
+            variant="terracotta"
+            icon={<Trash2 size={15} color={colors.surface} />}
+            onPress={() => {
+              triggerSuccessHaptic();
+              clearEntireGroceryList();
+              setClearConfirmOpen(false);
+            }}
+            style={{ flex: 1.4 }}
+          />
+        </View>
+      </BottomSheetModal>
+
+      {/* Add Detailed Manual Item Sheet */}
       <BottomSheetModal
         visible={addModalOpen}
         title="Add Grocery Item"
-        subtitle="Manual items stay pinned even when your weekly plan changes."
+        subtitle="Choose exact quantity, unit, and Coles aisle."
         onClose={() => setAddModalOpen(false)}
       >
         <View style={{ gap: spacing.md }}>
@@ -572,6 +698,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  quickAddRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickAddInput: {
+    flex: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: fonts.sans,
+    fontSize: 14,
+    color: colors.ink,
+  },
+  quickAddBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.md,
+    backgroundColor: colors.sage,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   progressCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.lg,
@@ -622,27 +773,11 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     color: colors.sageDark,
   },
-  progressTrack: {
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: colors.stoneLight,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 4,
-    backgroundColor: colors.sage,
-  },
-  helperHint: {
-    fontFamily: fonts.sans,
-    fontSize: 11.5,
-    color: colors.mutedText,
-    lineHeight: 16,
-  },
   toolbarRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    paddingTop: 2,
   },
   toolPill: {
     flexDirection: 'row',
@@ -658,6 +793,10 @@ const styles = StyleSheet.create({
   toolPillActive: {
     backgroundColor: colors.sageTint,
     borderColor: colors.sageSoft,
+  },
+  toolPillDanger: {
+    backgroundColor: colors.dangerBg,
+    borderColor: '#F5C2BF',
   },
   toolPillText: {
     fontFamily: fonts.sansSemi,
