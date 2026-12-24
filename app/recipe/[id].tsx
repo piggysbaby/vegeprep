@@ -14,7 +14,7 @@ import {
   CalendarPlus,
   Check,
   Clock,
-  Flame,
+  DollarSign,
   Heart,
   Minus,
   Plus,
@@ -25,10 +25,21 @@ import {
 import { colors, fonts, radii, shadows, spacing } from '../../src/theme/tokens';
 import { useVegeprepStore } from '../../src/store/useVegeprepStore';
 import { resolveRecipeImageSource } from '../../src/data/recipeImages';
+import {
+  estimateIngredientCostAud,
+  estimateRecipeCostAud,
+  formatAud,
+} from '../../src/data/colesPrices';
 import { formatQuantity } from '../../src/domain/unitNormalizer';
-import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
+import {
+  triggerLightHaptic,
+  triggerSelectionHaptic,
+  triggerSuccessHaptic,
+} from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
 import { ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
+import { RecipeQaSection } from '../../src/components/recipes/RecipeQaSection';
+import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -37,6 +48,7 @@ export default function RecipeDetailScreen() {
   const recipes = useVegeprepStore((s) => s.recipes);
   const favoriteRecipeIds = useVegeprepStore((s) => s.favoriteRecipeIds);
   const preferenceStats = useVegeprepStore((s) => s.preferenceStats);
+  const userPreferences = useVegeprepStore((s) => s.userPreferences);
   const weeklyPlan = useVegeprepStore((s) => s.weeklyPlan);
   const toggleFavoriteRecipe = useVegeprepStore((s) => s.toggleFavoriteRecipe);
   const assignRecipeToSlot = useVegeprepStore((s) => s.assignRecipeToSlot);
@@ -45,6 +57,7 @@ export default function RecipeDetailScreen() {
   const [servings, setServings] = useState(recipe?.baseServings ?? 2);
   const [completedSteps, setCompletedSteps] = useState<Record<number, boolean>>({});
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [apiSetupOpen, setApiSetupOpen] = useState(false);
   const [scheduledToast, setScheduledToast] = useState<string | null>(null);
 
   if (!recipe) {
@@ -62,12 +75,15 @@ export default function RecipeDetailScreen() {
   const stat = preferenceStats[recipe.id];
   const scale = servings / Math.max(1, recipe.baseServings);
   const totalTime = recipe.prepTimeMinutes + recipe.cookTimeMinutes;
+  const colesCost = estimateRecipeCostAud(recipe);
+  const scaledTotalAud = colesCost.perServingAud * servings;
+  const doneStepsCount = Object.values(completedSteps).filter(Boolean).length;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['bottom']}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={{ paddingBottom: 110 }}
+        contentContainerStyle={{ paddingBottom: 112 }}
         showsVerticalScrollIndicator={false}
       >
         {/* Full-bleed Editorial Dish Photograph */}
@@ -78,7 +94,7 @@ export default function RecipeDetailScreen() {
           />
           <SafeAreaView style={styles.heroOverlay} edges={['top']}>
             <Pressable
-              onPress={() => router.back()}
+              onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
               style={styles.circleBtn}
               accessibilityLabel="Back"
             >
@@ -127,7 +143,7 @@ export default function RecipeDetailScreen() {
             </View>
           ) : null}
 
-          {/* Time & Leftover Score Strip */}
+          {/* Time, Coles AUD Cost & Leftover Score Strip */}
           <View style={styles.quickMetaRow}>
             <View style={styles.quickMetaCell}>
               <Clock size={16} color={colors.sage} />
@@ -138,11 +154,21 @@ export default function RecipeDetailScreen() {
             </View>
             <View style={styles.quickMetaDivider} />
             <View style={styles.quickMetaCell}>
+              <DollarSign size={16} color={colors.emeraldText} />
+              <Text style={styles.quickMetaVal}>
+                ~{formatAud(colesCost.perServingAud)}/serv
+              </Text>
+              <Text style={styles.quickMetaSub}>
+                Coles est. {formatAud(scaledTotalAud)} ({servings}s)
+              </Text>
+            </View>
+            <View style={styles.quickMetaDivider} />
+            <View style={styles.quickMetaCell}>
               <Repeat size={16} color={colors.terracotta} />
               <Text style={styles.quickMetaVal}>
-                Reheats {recipe.leftoverFriendlyScore}/5
+                Reheat {recipe.leftoverFriendlyScore}/5
               </Text>
-              <Text style={styles.quickMetaSub}>Keeps {recipe.maxLeftoverDays} days chilled</Text>
+              <Text style={styles.quickMetaSub}>Keeps {recipe.maxLeftoverDays}d chilled</Text>
             </View>
           </View>
 
@@ -155,10 +181,21 @@ export default function RecipeDetailScreen() {
             <NutriCell label="Fiber" value={`${recipe.nutritionPerServing.fiberGrams}g`} />
           </View>
 
-          {/* Ingredients with Interactive Serving Scaler */}
+          {/* Ask AI Chef About This Recipe */}
+          <RecipeQaSection
+            recipe={recipe}
+            scaledServings={servings}
+            preferences={userPreferences}
+            onOpenApiSetup={() => setApiSetupOpen(true)}
+          />
+
+          {/* Ingredients with Interactive Serving Scaler & Coles Price */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Ingredients</Text>
+              <View>
+                <Text style={styles.sectionTitle}>Ingredients</Text>
+                <Text style={styles.methodHint}>Est. Coles AU prices shown per amount</Text>
+              </View>
               <View style={styles.scaler}>
                 <Pressable
                   onPress={() => {
@@ -183,23 +220,38 @@ export default function RecipeDetailScreen() {
             </View>
 
             <View style={{ gap: 10 }}>
-              {recipe.ingredients.map((ing) => (
-                <View key={ing.id} style={styles.ingRow}>
-                  <View style={styles.ingBullet} />
-                  <Text style={styles.ingName}>{ing.displayName}</Text>
-                  <Text style={styles.ingQty}>
-                    {formatQuantity(ing.quantity * scale, ing.unit)}
-                  </Text>
-                </View>
-              ))}
+              {recipe.ingredients.map((ing) => {
+                const scaledQty = ing.quantity * scale;
+                const priceEst = estimateIngredientCostAud(
+                  ing.name,
+                  scaledQty,
+                  ing.unit,
+                  ing.category
+                );
+                return (
+                  <View key={ing.id} style={styles.ingRow}>
+                    <View style={styles.ingBullet} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.ingName}>{ing.displayName}</Text>
+                      <Text style={styles.ingColesHint}>{priceEst.shelfLabel}</Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={styles.ingQty}>{formatQuantity(scaledQty, ing.unit)}</Text>
+                      <Text style={styles.ingPrice}>~{formatAud(priceEst.proportionalAud)}</Text>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           </View>
 
           {/* Interactive Step-by-Step Cooking Instructions */}
           <View style={styles.sectionCard}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Method</Text>
-              <Text style={styles.methodHint}>Tap steps as you cook</Text>
+              <Text style={styles.sectionTitle}>Cooking Steps</Text>
+              <Text style={styles.methodHint}>
+                {doneStepsCount}/{recipe.instructions.length} done · Tap to tick
+              </Text>
             </View>
 
             <View style={{ gap: 12 }}>
@@ -244,7 +296,7 @@ export default function RecipeDetailScreen() {
       {/* Sticky Bottom Schedule CTA */}
       <View style={styles.stickyBar}>
         <EditorialButton
-          label="Schedule into Weekly Plan"
+          label={`Add to Weekly Plan (~${formatAud(colesCost.perServingAud)}/serv)`}
           variant="primary"
           icon={<CalendarPlus size={17} color={colors.surface} />}
           onPress={() => {
@@ -262,9 +314,11 @@ export default function RecipeDetailScreen() {
         onSelectSlot={(slotId) => {
           assignRecipeToSlot(slotId, recipe.id);
           triggerSuccessHaptic();
-          setScheduledToast('Added to your weekly menu · Groceries updated!');
+          setScheduledToast('Added to your weekly menu · Coles grocery list updated!');
         }}
       />
+
+      <GeminiSetupModal visible={apiSetupOpen} onClose={() => setApiSetupOpen(false)} />
     </SafeAreaView>
   );
 }
@@ -377,23 +431,27 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
     ...shadows.card,
   },
   quickMetaCell: {
     flex: 1,
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
+    paddingHorizontal: 4,
   },
   quickMetaVal: {
     fontFamily: fonts.sansBold,
-    fontSize: 14.5,
+    fontSize: 13.5,
     color: colors.ink,
+    textAlign: 'center',
   },
   quickMetaSub: {
     fontFamily: fonts.sans,
-    fontSize: 11.5,
+    fontSize: 10.5,
     color: colors.mutedText,
+    textAlign: 'center',
   },
   quickMetaDivider: {
     width: 1,
@@ -437,6 +495,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   sectionTitle: {
     fontFamily: fonts.editorialSemi,
@@ -445,7 +504,7 @@ const styles = StyleSheet.create({
   },
   methodHint: {
     fontFamily: fonts.sansMedium,
-    fontSize: 12,
+    fontSize: 11.5,
     color: colors.mutedText,
   },
   scaler: {
@@ -476,6 +535,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    paddingVertical: 2,
   },
   ingBullet: {
     width: 6,
@@ -484,15 +544,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.sage,
   },
   ingName: {
-    flex: 1,
     fontFamily: fonts.sansMedium,
     fontSize: 14,
     color: colors.ink,
+  },
+  ingColesHint: {
+    fontFamily: fonts.sans,
+    fontSize: 11,
+    color: colors.mutedText,
   },
   ingQty: {
     fontFamily: fonts.sansBold,
     fontSize: 13.5,
     color: colors.sage,
+  },
+  ingPrice: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 11,
+    color: colors.emeraldText,
   },
   stepCard: {
     flexDirection: 'row',

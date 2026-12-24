@@ -9,6 +9,8 @@ import {
   UserPreferences,
 } from '../types/models';
 import { getCuisineFallbackImageUrl } from '../data/recipeImages';
+import { estimateRecipeCostAud, formatAud } from '../data/colesPrices';
+import { formatQuantity } from '../domain/unitNormalizer';
 import {
   assertStrictlyVegetarianRecipe,
   filterStrictlyVegetarianIngredients,
@@ -16,13 +18,74 @@ import {
 } from '../domain/vegetarianGuard';
 import { isRecipeAllowedByPreferences } from '../domain/plannerEngine';
 
-const STRICT_VEGETARIAN_SYSTEM_INSTRUCTION = `You are vegeprep's culinary AI chef and registered dietitian.
+const STRICT_VEGETARIAN_SYSTEM_INSTRUCTION = `You are vegeprep's culinary AI chef and registered dietitian based in Australia.
 NON-NEGOTIABLE DIETARY SAFETY RULES:
-1. Every recipe, ingredient, broth, sauce, and suggestion MUST be 100% strictly vegetarian.
+1. Every recipe, ingredient, broth, sauce, substitution, and suggestion MUST be 100% strictly vegetarian.
 2. NEVER include or suggest meat, poultry, fish, shellfish, seafood, bacon, lard, gelatin, bone broth, chicken/beef/fish stock, fish sauce, oyster sauce, anchovies, bonito/katsuobushi, or animal-derived Worcestershire sauce.
 3. If a photo of a fridge contains any non-vegetarian item (meat, fish, poultry), completely IGNORE it and only detect vegetarian produce, dairy, eggs, tofu, tempeh, legumes, grains, herbs, and sauces.
 4. Always include "vegetarian" in the tags array.
 5. Design high-variety, restaurant-quality, nutritionally balanced dishes with realistic prep times, clear instructions, and practical leftover storage tips.`;
+
+let runtimeGeminiApiKey = '';
+
+export function setRuntimeGeminiApiKey(key: string): void {
+  runtimeGeminiApiKey = key.trim();
+}
+
+export function getActiveGeminiApiKey(): string {
+  const envKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
+  if (runtimeGeminiApiKey.length > 10) return runtimeGeminiApiKey;
+  if (envKey && envKey.length > 10) return envKey;
+  return '';
+}
+
+export function isLiveGeminiConfigured(): boolean {
+  return getActiveGeminiApiKey().length > 10;
+}
+
+export function getGeminiKeySource(): 'device' | 'env' | 'none' {
+  if (runtimeGeminiApiKey.length > 10) return 'device';
+  const envKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
+  if (envKey && envKey.length > 10) return 'env';
+  return 'none';
+}
+
+function getGeminiClient(overrideKey?: string): GoogleGenAI | null {
+  const apiKey = (overrideKey ?? getActiveGeminiApiKey()).trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({ apiKey });
+}
+
+/**
+ * Verifies that a Gemini API key works with the Interactions API (gemini-helium).
+ */
+export async function testGeminiConnection(
+  overrideKey?: string
+): Promise<{ ok: boolean; message: string }> {
+  const client = getGeminiClient(overrideKey);
+  if (!client) {
+    return { ok: false, message: 'Please enter a valid Google AI Studio API key first.' };
+  }
+  try {
+    const res = await client.interactions.create({
+      model: 'gemini-helium',
+      input: 'Reply with the single word: READY',
+    });
+    if (res.output_text) {
+      return {
+        ok: true,
+        message: 'Connected! Live Gemini Vision, Recipe Q&A & Nano Banana dish photos are now active.',
+      };
+    }
+    return { ok: false, message: 'Connected, but received an empty response. Please try again.' };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Connection failed';
+    return {
+      ok: false,
+      message: `Could not verify key (${msg.slice(0, 90)}). Double-check your key in Google AI Studio.`,
+    };
+  }
+}
 
 const RECIPE_ITEM_JSON_SCHEMA = {
   type: 'object',
@@ -219,19 +282,10 @@ export const SAMPLE_FRIDGE_PRESETS: SampleFridgePreset[] = [
   },
 ];
 
-export function isLiveGeminiConfigured(): boolean {
-  const key = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
-  return Boolean(key && key.length > 10);
-}
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({ apiKey });
-}
-
 function formatDietaryConstraints(prefs: UserPreferences): string {
-  const rules: string[] = ['100% strictly vegetarian (zero meat, fish, poultry, seafood, animal broths, or gelatin)'];
+  const rules: string[] = [
+    '100% strictly vegetarian (zero meat, fish, poultry, seafood, animal broths, or gelatin)',
+  ];
   if (prefs.dietaryMode === 'vegan') rules.push('100% vegan (no dairy, eggs, or honey)');
   if (prefs.dairyFree) rules.push('dairy-free');
   if (prefs.eggFree) rules.push('egg-free');
@@ -280,7 +334,10 @@ function hydrateAiRecipe(
   imageUrl?: string
 ): Recipe | null {
   const id = `rec-ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const clampedScore = Math.max(1, Math.min(5, Math.round(raw.leftoverFriendlyScore || 3))) as 1 | 2 | 3 | 4 | 5;
+  const clampedScore = Math.max(
+    1,
+    Math.min(5, Math.round(raw.leftoverFriendlyScore || 3))
+  ) as 1 | 2 | 3 | 4 | 5;
   const tags: DietaryTag[] = Array.from(new Set<DietaryTag>(['vegetarian', ...(raw.tags ?? [])]));
 
   const candidate: Recipe = {
@@ -313,8 +370,11 @@ function hydrateAiRecipe(
       category: ing.category || 'Produce',
       isPantryStaple: Boolean(ing.isPantryStaple),
     })),
-    instructions: raw.instructions?.length ? raw.instructions : ['Prepare ingredients and cook until tender.'],
-    storageTips: raw.storageTips || 'Store in an airtight glass container in the refrigerator for up to 3 days.',
+    instructions: raw.instructions?.length
+      ? raw.instructions
+      : ['Prepare ingredients and cook until tender.'],
+    storageTips:
+      raw.storageTips || 'Store in an airtight glass container in the refrigerator for up to 3 days.',
     source,
     createdAt: new Date().toISOString(),
   };
@@ -406,8 +466,12 @@ export function buildOfflineFridgeSuggestions(
         matchPercentage,
       };
     })
-    .sort((a, b) => b.matchedIngredients.length - a.matchedIngredients.length || b.matchPercentage - a.matchPercentage)
-    .slice(0, 4);
+    .sort(
+      (a, b) =>
+        b.matchedIngredients.length - a.matchedIngredients.length ||
+        b.matchPercentage - a.matchPercentage
+    )
+    .slice(0, 6);
 
   return {
     id: `scan-${Date.now()}`,
@@ -431,12 +495,19 @@ export interface AnalyzeFridgeInput {
 
 /**
  * Analyzes a fridge/pantry photograph (or ingredient list) using Gemini Interactions API
- * (`gemini-helium`) with strict structured JSON output and vegetarian guard validation.
+ * (`gemini-helium`) + Nano Banana (`gemini-nano-banana-2.1`) with strict vegetarian validation.
  */
 export async function analyzeFridgePhotoAndSuggestRecipes(
   params: AnalyzeFridgeInput
 ): Promise<FridgeScanResult> {
-  const { base64Image, mimeType = 'image/jpeg', photoUri, manualIngredients, preferences, existingRecipes } = params;
+  const {
+    base64Image,
+    mimeType = 'image/jpeg',
+    photoUri,
+    manualIngredients,
+    preferences,
+    existingRecipes,
+  } = params;
   const client = getGeminiClient();
 
   if (!client || (!base64Image && !manualIngredients?.length)) {
@@ -450,7 +521,7 @@ export async function analyzeFridgePhotoAndSuggestRecipes(
       photoUri,
       client
         ? undefined
-        : 'Running in Smart Offline Match mode. Add EXPO_PUBLIC_GEMINI_API_KEY to enable live Gemini Vision & Nano Banana photography.'
+        : 'Smart Match mode active (searching all 105+ recipes). Connect your free Gemini API key above for live fridge photo vision & Nano Banana dish photography.'
     );
   }
 
@@ -528,7 +599,7 @@ Return JSON strictly conforming to the schema.`;
         existingRecipes,
         preferences,
         photoUri,
-        'Matched against your verified vegetarian recipe library.'
+        'Matched against your verified 105+ vegetarian recipe library.'
       );
     }
 
@@ -549,7 +620,7 @@ Return JSON strictly conforming to the schema.`;
       existingRecipes,
       preferences,
       photoUri,
-      'Live Gemini request unavailable — showing verified offline vegetarian matches.'
+      'Live Gemini request unavailable — showing verified matches from your 105+ vegetarian library.'
     );
   }
 }
@@ -608,11 +679,11 @@ Include exact metric/culinary ingredient quantities for baseServings=2, accurate
     }
   }
 
-  // Deterministic chef-crafted fallback when offline or API key unset
   const normalizedCraving = craving.trim() || 'Herbed Lentil & Roasted Veggie';
-  const safeTitle = filterStrictlyVegetarianIngredients([normalizedCraving]).length > 0
-    ? `${cuisine} ${capitalizeWords(normalizedCraving)} Skillet`
-    : `${cuisine} Roasted Chickpea & Herb Bowl`;
+  const safeTitle =
+    filterStrictlyVegetarianIngredients([normalizedCraving]).length > 0
+      ? `${cuisine} ${capitalizeWords(normalizedCraving)} Bowl`
+      : `${cuisine} Roasted Chickpea & Herb Bowl`;
 
   const isVegan = preferences.dietaryMode === 'vegan' || preferences.dairyFree;
   const tags: DietaryTag[] = ['vegetarian', 'high-protein', 'meal-prep-friendly'];
@@ -657,12 +728,174 @@ Include exact metric/culinary ingredient quantities for baseServings=2, accurate
       'Add minced garlic, regional spices, and baby spinach; toss 2 minutes until vibrant and wilted.',
       'Serve over warm quinoa with lemon-tahini drizzle and fresh herbs.',
     ],
-    storageTips: 'Stores cleanly for 4 days refrigerated; reheat with a splash of water and drizzle tahini sauce fresh.',
+    storageTips:
+      'Stores cleanly for 4 days refrigerated; reheat with a splash of water and drizzle tahini sauce fresh.',
     source: 'ai-generated',
     createdAt: new Date().toISOString(),
   });
 
   return { recipe: fallbackRecipe, usedLiveAi: false };
+}
+
+export interface RecipeQaMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+/**
+ * Interactive Recipe Q&A Assistant ("Ask AI about this recipe").
+ * Answers questions about substitutions, oil/measurements, dietary swaps, air fryer/shortcuts,
+ * Coles budget swaps, and freezing/storage using Gemini (`gemini-helium`) with a smart recipe-aware offline fallback.
+ */
+export async function askAiAboutRecipe(params: {
+  recipe: Recipe;
+  scaledServings: number;
+  question: string;
+  history: RecipeQaMessage[];
+  preferences: UserPreferences;
+}): Promise<{ answer: string; usedLiveAi: boolean }> {
+  const { recipe, scaledServings, question, history, preferences } = params;
+  const scale = scaledServings / Math.max(1, recipe.baseServings);
+  const client = getGeminiClient();
+
+  if (client) {
+    try {
+      const scaledIngredientsText = recipe.ingredients
+        .map((ing) => `- ${ing.displayName}: ${formatQuantity(ing.quantity * scale, ing.unit)}`)
+        .join('\n');
+      const cost = estimateRecipeCostAud(recipe);
+      const historyText = history
+        .slice(-4)
+        .map((m) => `${m.role === 'user' ? 'User' : 'Chef'}: ${m.text}`)
+        .join('\n');
+
+      const prompt = `Recipe: ${recipe.title} (${recipe.cuisine})
+Scaled for: ${scaledServings} servings (base: ${recipe.baseServings})
+Prep: ${recipe.prepTimeMinutes} min | Cook: ${recipe.cookTimeMinutes} min
+Est. Coles AU Cost: ${formatAud(cost.perServingAud)}/serving
+User dietary profile: ${formatDietaryConstraints(preferences)}
+
+Ingredients (scaled for ${scaledServings} servings):
+${scaledIngredientsText}
+
+Instructions:
+${recipe.instructions.map((s, i) => `${i + 1}. ${s}`).join('\n')}
+
+Storage tips: ${recipe.storageTips ?? 'Keep refrigerated 3–4 days.'}
+
+${historyText ? `Recent chat:\n${historyText}\n` : ''}
+User question: "${question}"
+
+Answer concisely (2–4 short sentences or crisp bullet points), practically, and strictly vegetarian. Reference the exact scaled quantities from the recipe when relevant.`;
+
+      const res = await client.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: STRICT_VEGETARIAN_SYSTEM_INSTRUCTION,
+        input: prompt,
+      });
+
+      if (res.output_text?.trim()) {
+        return { answer: res.output_text.trim(), usedLiveAi: true };
+      }
+    } catch {
+      // Fall back cleanly to recipe-aware local assistant
+    }
+  }
+
+  return {
+    answer: buildOfflineRecipeAnswer(recipe, scaledServings, question),
+    usedLiveAi: false,
+  };
+}
+
+function buildOfflineRecipeAnswer(recipe: Recipe, scaledServings: number, question: string): string {
+  const q = question.toLowerCase();
+  const scale = scaledServings / Math.max(1, recipe.baseServings);
+
+  // Oil / fat question
+  if (/\b(oil|butter|ghee|fat|grease)\b/.test(q)) {
+    const oilIngs = recipe.ingredients.filter((i) => /\b(oil|butter)\b/i.test(i.name));
+    if (oilIngs.length > 0) {
+      const list = oilIngs
+        .map((i) => `${formatQuantity(i.quantity * scale, i.unit)} of ${i.displayName}`)
+        .join(' and ');
+      return `For ${scaledServings} serving${scaledServings === 1 ? '' : 's'}, this recipe uses ${list}. You can easily cut the oil in half and add a splash of water or vegetable broth when sautéing if you prefer a lighter version.`;
+    }
+    return `This recipe doesn't list extra cooking oil in the ingredients — just use 1 tsp of olive or neutral oil (or a quick spray) to prevent sticking for ${scaledServings} serving${scaledServings === 1 ? '' : 's'}.`;
+  }
+
+  // Substitutions / swap question
+  if (/\b(sub|substitut\w*|replace\w*|swap\w*|instead|don't have|dont have|out of|missing)\b/.test(q)) {
+    const tips: string[] = [];
+    const names = recipe.ingredients.map((i) => i.name.toLowerCase()).join(' ');
+    if (/feta|paneer|halloumi|cotija|ricotta/.test(names)) {
+      tips.push('Cheese/dairy: swap for firm marinated tofu, nutritional yeast, or Coles Nature’s Kitchen plant feta.');
+    }
+    if (/greek yogurt|heavy cream/.test(names)) {
+      tips.push('Cream/yogurt: swap 1:1 with coconut yogurt, soy yogurt, or full-fat coconut milk.');
+    }
+    if (/chickpeas|black beans|cannellini|kidney|butter beans/.test(names)) {
+      tips.push('Legumes: any canned bean (chickpeas, black, cannellini, or butter beans) swaps 1:1 cleanly.');
+    }
+    if (/quinoa|basmati|jasmine|farro|couscous|orzo/.test(names)) {
+      tips.push('Grains: brown rice, basmati, quinoa, or couscous are interchangeable 1:1.');
+    }
+    if (/spinach|kale|bok choy|arugula/.test(names)) {
+      tips.push('Greens: baby spinach, Tuscan kale, silverbeet, or bok choy all swap easily.');
+    }
+    if (/tahini|peanut butter/.test(names)) {
+      tips.push('Nut/seed paste: swap tahini with cashew butter, sunflower seed butter, or smooth peanut butter.');
+    }
+    if (tips.length === 0) {
+      tips.push('Most vegetables in this dish can be swapped 1:1 with whatever crisp seasonal veg you have in your fridge.');
+    }
+    return `Great vegetarian swaps for ${recipe.title}:\n• ${tips.slice(0, 3).join('\n• ')}`;
+  }
+
+  // Vegan / dairy-free / gluten-free question
+  if (/\b(vegan|dairy|gluten|egg)\b/.test(q)) {
+    const isVegan = recipe.tags.includes('vegan');
+    const isGf = recipe.tags.includes('gluten-free');
+    const notes: string[] = [];
+    if (q.includes('vegan') || q.includes('dairy') || q.includes('egg')) {
+      notes.push(
+        isVegan
+          ? 'Good news — this recipe is already 100% vegan and dairy-free!'
+          : 'To make it vegan: swap dairy/cheese for plant-based feta, coconut milk, or nutritional yeast, and replace eggs with scrambled firm tofu or extra chickpeas.'
+      );
+    }
+    if (q.includes('gluten')) {
+      notes.push(
+        isGf
+          ? 'This dish is already naturally gluten-free (just double-check certified GF tamari/oats at Coles).'
+          : 'To make it gluten-free: use Coles GF pasta/wraps or swap bread/noodles for steamed rice, quinoa, or rice noodles, and use tamari instead of soy sauce.'
+      );
+    }
+    return notes.join(' ');
+  }
+
+  // Freeze / leftover / storage / reheat question
+  if (/\b(freez|leftover|store|storage|reheat|keep|days|meal prep)\b/.test(q)) {
+    return `${recipe.storageTips ?? `Store airtight in the fridge for up to ${recipe.maxLeftoverDays} days.`} Reheat friendliness: ${recipe.leftoverFriendlyScore}/5 (keeps up to ${recipe.maxLeftoverDays} day${recipe.maxLeftoverDays === 1 ? '' : 's'} chilled).`;
+  }
+
+  // Cost / Coles price question
+  if (/\b(cost|price|coles|budget|cheap|expensive|aud)\b/.test(q)) {
+    const cost = estimateRecipeCostAud(recipe);
+    return `Estimated Coles Australia cost for ${recipe.title} is about ${formatAud(cost.perServingAud)} per serving (${formatAud(cost.perServingAud * scaledServings)} for ${scaledServings} servings). Tip: buying Coles Homebrand canned legumes, frozen veg, and dried lentils keeps this even cheaper!`;
+  }
+
+  // Air fryer / shortcut / time question
+  if (/\b(air fryer|shortcut|faster|quick|time|oven)\b/.test(q)) {
+    return `Total time is ${recipe.prepTimeMinutes + recipe.cookTimeMinutes} mins (${recipe.prepTimeMinutes}m prep, ${recipe.cookTimeMinutes}m cook). For an air-fryer shortcut on roasted veggies, tofu, or chickpeas, cook at 195°C for 12–14 mins, shaking halfway!`;
+  }
+
+  // Default helpful summary
+  const keyIngs = recipe.ingredients
+    .slice(0, 5)
+    .map((i) => `${i.displayName} (${formatQuantity(i.quantity * scale, i.unit)})`)
+    .join(', ');
+  return `For ${scaledServings} servings of ${recipe.title}, key ingredients include ${keyIngs}. Ask me about substitutions, oil amounts, making it vegan/GF, Coles cost, or air-fryer shortcuts — or connect a free Gemini API key in Insights for full open-ended AI Chef chat!`;
 }
 
 function capitalizeWords(input: string): string {

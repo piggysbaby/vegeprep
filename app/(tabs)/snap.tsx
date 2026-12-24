@@ -20,6 +20,7 @@ import {
   Camera,
   Check,
   Image as ImageIcon,
+  KeyRound,
   Leaf,
   Plus,
   RefreshCw,
@@ -30,6 +31,7 @@ import { colors, fonts, radii, shadows, spacing } from '../../src/theme/tokens';
 import { useVegeprepStore } from '../../src/store/useVegeprepStore';
 import { DetectedFridgeIngredient, Recipe } from '../../src/types/models';
 import { resolveRecipeImageSource } from '../../src/data/recipeImages';
+import { estimateRecipeCostAud, formatAud } from '../../src/data/colesPrices';
 import {
   analyzeFridgePhotoAndSuggestRecipes,
   isLiveGeminiConfigured,
@@ -39,6 +41,7 @@ import { checkTextIsVegetarian } from '../../src/domain/vegetarianGuard';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
 import { ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
+import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
 
 export default function SnapFridgeScreen() {
   const router = useRouter();
@@ -49,6 +52,7 @@ export default function SnapFridgeScreen() {
   const weeklyPlan = useVegeprepStore((s) => s.weeklyPlan);
   const userPreferences = useVegeprepStore((s) => s.userPreferences);
   const lastFridgeScan = useVegeprepStore((s) => s.lastFridgeScan);
+  const geminiApiKey = useVegeprepStore((s) => s.geminiApiKey);
   const setLastFridgeScan = useVegeprepStore((s) => s.setLastFridgeScan);
   const saveAiRecipe = useVegeprepStore((s) => s.saveAiRecipe);
   const assignRecipeToSlot = useVegeprepStore((s) => s.assignRecipeToSlot);
@@ -59,7 +63,10 @@ export default function SnapFridgeScreen() {
   const [guardWarning, setGuardWarning] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
   const [recipeToSchedule, setRecipeToSchedule] = useState<Recipe | null>(null);
+  const [apiSetupOpen, setApiSetupOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const liveAiReady = Boolean(geminiApiKey) || isLiveGeminiConfigured();
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -216,17 +223,47 @@ export default function SnapFridgeScreen() {
           <View style={styles.kickerRow}>
             <Sparkles size={14} color={colors.sage} />
             <Text style={styles.kicker}>
-              {isLiveGeminiConfigured()
-                ? 'GEMINI VISION · 100% VEGETARIAN'
+              {liveAiReady
+                ? 'GEMINI VISION + NANO BANANA ACTIVE'
                 : 'SMART FRIDGE DISCOVERY · 100% VEGETARIAN'}
             </Text>
           </View>
           <Text style={styles.pageTitle}>Snap Your Fridge</Text>
           <Text style={styles.subtitle}>
-            Photograph open shelves or produce on your counter to unlock strictly vegetarian recipes
-            built around what you already have.
+            Take a photo of your fridge or tap a sample below to find vegetarian dishes using what
+            you already have.
           </Text>
         </View>
+
+        {/* 1-Tap Gemini & Nano Banana API Setup Card */}
+        <Pressable
+          onPress={() => {
+            triggerSelectionHaptic();
+            setApiSetupOpen(true);
+          }}
+          style={({ pressed }) => [
+            styles.apiBannerCard,
+            liveAiReady && styles.apiBannerCardLive,
+            pressed && { opacity: 0.88 },
+          ]}
+        >
+          <View style={styles.apiBannerIcon}>
+            <KeyRound size={17} color={liveAiReady ? colors.sage : colors.terracottaDark} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.apiBannerTitle}>
+              {liveAiReady
+                ? 'Gemini Vision & Nano Banana Connected'
+                : 'Connect Gemini & Nano Banana API'}
+            </Text>
+            <Text style={styles.apiBannerSub}>
+              {liveAiReady
+                ? 'Live photo scanning & AI dish photography are active · Tap to manage'
+                : 'Tap to add your free Google AI Studio key for live fridge vision & dish photos'}
+            </Text>
+          </View>
+          <Badge label={liveAiReady ? 'Live' : 'Setup'} tone={liveAiReady ? 'emerald' : 'terracotta'} />
+        </Pressable>
 
         {/* Hero Capture Card */}
         <View style={styles.captureCard}>
@@ -393,8 +430,12 @@ export default function SnapFridgeScreen() {
 
                     <View style={styles.suggestionBody}>
                       <View style={styles.suggestionTopRow}>
-                        <Badge label={`${matchPercentage}% Fridge Match`} tone="emerald" />
+                        <Badge label={`${matchPercentage}% Match`} tone="emerald" />
                         <Badge label={recipe.cuisine} tone="sage" />
+                        <Badge
+                          label={`~${formatAud(estimateRecipeCostAud(recipe).perServingAud)}/serv`}
+                          tone="stone"
+                        />
                       </View>
 
                       <Text style={styles.suggestionTitle}>{recipe.title}</Text>
@@ -469,9 +510,11 @@ export default function SnapFridgeScreen() {
           if (!recipeToSchedule) return;
           assignRecipeToSlot(slotId, recipeToSchedule.id);
           triggerSuccessHaptic();
-          showToast(`Scheduled "${recipeToSchedule.title}" · Groceries synced`);
+          showToast(`Scheduled "${recipeToSchedule.title}" · Coles groceries synced`);
         }}
       />
+
+      <GeminiSetupModal visible={apiSetupOpen} onClose={() => setApiSetupOpen(false)} />
     </SafeAreaView>
   );
 }
@@ -480,6 +523,40 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.canvas,
+  },
+  apiBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    backgroundColor: colors.terracottaTint,
+    borderWidth: 1,
+    borderColor: colors.terracottaBorder,
+    borderRadius: radii.lg,
+    padding: 13,
+  },
+  apiBannerCardLive: {
+    backgroundColor: colors.sageTint,
+    borderColor: colors.sageSoft,
+  },
+  apiBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  apiBannerTitle: {
+    fontFamily: fonts.sansBold,
+    fontSize: 13.5,
+    color: colors.ink,
+  },
+  apiBannerSub: {
+    fontFamily: fonts.sans,
+    fontSize: 11.5,
+    color: colors.inkSecondary,
+    marginTop: 2,
+    lineHeight: 16,
   },
   scroll: {
     flex: 1,

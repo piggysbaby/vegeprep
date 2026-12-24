@@ -12,21 +12,29 @@ import { useRouter } from 'expo-router';
 import {
   CalendarOff,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Flame,
   Leaf,
   MoreHorizontal,
   Repeat,
   RotateCcw,
+  ShoppingBasket,
   Shuffle,
   Sparkles,
   Star,
   UtensilsCrossed,
+  X,
 } from 'lucide-react-native';
 import { colors, fonts, radii, shadows, spacing } from '../../src/theme/tokens';
 import { useVegeprepStore } from '../../src/store/useVegeprepStore';
 import { MealSlot, Recipe } from '../../src/types/models';
 import { resolveRecipeImageSource } from '../../src/data/recipeImages';
+import {
+  estimateGroceryItemColesAud,
+  estimateRecipeCostAud,
+  formatAud,
+} from '../../src/data/colesPrices';
 import {
   countActiveLeftoverMeals,
   findSlotById,
@@ -40,6 +48,9 @@ export default function PlanScreen() {
   const router = useRouter();
   const weeklyPlan = useVegeprepStore((s) => s.weeklyPlan);
   const recipes = useVegeprepStore((s) => s.recipes);
+  const groceryItems = useVegeprepStore((s) => s.groceryItems);
+  const hasDismissedGuide = useVegeprepStore((s) => s.hasDismissedGuide);
+  const dismissGuide = useVegeprepStore((s) => s.dismissGuide);
   const toggleDayClosed = useVegeprepStore((s) => s.toggleDayClosed);
   const toggleSlotSkipped = useVegeprepStore((s) => s.toggleSlotSkipped);
   const assignRecipeToSlot = useVegeprepStore((s) => s.assignRecipeToSlot);
@@ -65,7 +76,7 @@ export default function PlanScreen() {
     }, 2800);
   };
 
-  // Compute weekly batch-prep stats
+  // Compute weekly batch-prep & Coles budget stats
   const weekStats = useMemo(() => {
     let cookSessions = 0;
     let openDays = 0;
@@ -81,8 +92,12 @@ export default function PlanScreen() {
       }
     }
     const leftovers = countActiveLeftoverMeals(weeklyPlan);
-    return { cookSessions, leftovers, openDays, uniqueCuisines: cuisines.size };
-  }, [weeklyPlan, recipeMap]);
+    const estColesAud = groceryItems.reduce((sum, item) => {
+      if (item.alreadyHaveInPantry) return sum;
+      return sum + estimateGroceryItemColesAud(item).estimatedAud;
+    }, 0);
+    return { cookSessions, leftovers, openDays, uniqueCuisines: cuisines.size, estColesAud };
+  }, [weeklyPlan, recipeMap, groceryItems]);
 
   // Live slot reference for open modals so state stays synced
   const liveActionSlot = useMemo(() => {
@@ -119,32 +134,74 @@ export default function PlanScreen() {
             onPress={() => {
               triggerSuccessHaptic();
               regenerateWeeklyPlan(true);
-              showToast('Fresh high-variety week generated · Groceries updated');
+              showToast('Fresh high-variety week generated · Coles groceries updated');
             }}
           />
         </View>
+
+        {/* Friendly Quick-Start Guide for first-time clarity */}
+        {!hasDismissedGuide ? (
+          <View style={styles.guideCard}>
+            <View style={styles.guideHeader}>
+              <Text style={styles.guideTitle}>How vegeprep works</Text>
+              <Pressable onPress={dismissGuide} hitSlop={8} accessibilityLabel="Dismiss guide">
+                <X size={16} color={colors.sageDark} />
+              </Pressable>
+            </View>
+            <Text style={styles.guideLine}>
+              1. Tap any meal photo to open ingredients, Coles costs & Ask AI Chef.
+            </Text>
+            <Text style={styles.guideLine}>
+              2. “Leftover” slots mean you cook double once and eat twice — zero extra prep.
+            </Text>
+            <Text style={styles.guideLine}>
+              3. Skip a meal or Close a day anytime — your Coles grocery list shrinks instantly.
+            </Text>
+          </View>
+        ) : null}
 
         {/* Batch Prep & Variety Pulse Strip */}
         <View style={styles.summaryStrip}>
           <View style={styles.summaryCell}>
             <Text style={styles.summaryValue}>{weekStats.cookSessions}</Text>
-            <Text style={styles.summaryLabel}>Cook sessions</Text>
+            <Text style={styles.summaryLabel}>Cook times</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryCell}>
             <Text style={[styles.summaryValue, { color: colors.terracotta }]}>
               {weekStats.leftovers}
             </Text>
-            <Text style={styles.summaryLabel}>Leftover meals</Text>
+            <Text style={styles.summaryLabel}>Leftovers</Text>
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryCell}>
             <Text style={[styles.summaryValue, { color: colors.sage }]}>
               {weekStats.uniqueCuisines}
             </Text>
-            <Text style={styles.summaryLabel}>Global cuisines</Text>
+            <Text style={styles.summaryLabel}>Cuisines</Text>
           </View>
         </View>
+
+        {/* Quick Coles Grocery Jump Bar */}
+        <Pressable
+          onPress={() => {
+            triggerSelectionHaptic();
+            router.push('/groceries');
+          }}
+          style={({ pressed }) => [styles.colesJumpBar, pressed && { opacity: 0.88 }]}
+        >
+          <View style={styles.colesJumpLeft}>
+            <ShoppingBasket size={16} color={colors.sage} />
+            <Text style={styles.colesJumpText}>
+              Est. Coles Shop:{' '}
+              <Text style={styles.colesJumpPrice}>{formatAud(weekStats.estColesAud)} AUD</Text>
+            </Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <Text style={styles.colesJumpLink}>Open List</Text>
+            <ChevronRight size={15} color={colors.sage} />
+          </View>
+        </Pressable>
 
         {/* 7-Day Horizontal Calendar Selector */}
         <View style={styles.weekStrip}>
@@ -455,18 +512,22 @@ function MealSlotCard({
 
             <View style={styles.metaPillRow}>
               <Badge
+                label={`~${formatAud(estimateRecipeCostAud(recipe).perServingAud)}/serv`}
+                tone={isSkipped ? 'stone' : 'sage'}
+              />
+              <Badge
                 label={`${recipe.nutritionPerServing.proteinGrams}g protein`}
                 tone={isSkipped ? 'stone' : 'emerald'}
               />
               {totalTime <= 30 ? (
                 <Badge
-                  label={`${totalTime} min`}
+                  label={`${totalTime}m`}
                   tone={isSkipped ? 'stone' : 'amber'}
                   icon={<Clock size={10} color={isSkipped ? colors.mutedText : colors.amberText} />}
                 />
               ) : (
                 <Badge
-                  label={`${totalTime} min`}
+                  label={`${totalTime}m`}
                   tone="stone"
                   icon={<Clock size={10} color={colors.mutedText} />}
                 />
@@ -579,6 +640,61 @@ const styles = StyleSheet.create({
     fontFamily: fonts.editorial,
     fontSize: 28,
     color: colors.ink,
+  },
+  guideCard: {
+    backgroundColor: colors.sageTint,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.sageSoft,
+    padding: spacing.md,
+    gap: 5,
+  },
+  guideHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  guideTitle: {
+    fontFamily: fonts.sansBold,
+    fontSize: 13,
+    color: colors.sageDark,
+  },
+  guideLine: {
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.inkSecondary,
+  },
+  colesJumpBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: colors.sageSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  colesJumpLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  colesJumpText: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13,
+    color: colors.inkSecondary,
+  },
+  colesJumpPrice: {
+    fontFamily: fonts.sansBold,
+    color: colors.ink,
+  },
+  colesJumpLink: {
+    fontFamily: fonts.sansBold,
+    fontSize: 12.5,
+    color: colors.sage,
   },
   summaryStrip: {
     flexDirection: 'row',

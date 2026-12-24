@@ -22,6 +22,7 @@ import { generateWeeklyMealPlan, getMondayIsoDate } from '../domain/plannerEngin
 import { recomputePreferenceStats, upsertFeedbackLog } from '../domain/ratingEngine';
 import { createVegeprepRepository } from '../repositories/localRepository';
 import { PersistedAppState, SyncProvider } from '../repositories/types';
+import { setRuntimeGeminiApiKey } from '../services/geminiService';
 
 const repository = createVegeprepRepository();
 
@@ -30,6 +31,8 @@ function buildInitialState(): Omit<
   | 'isHydrated'
   | 'syncProvider'
   | 'lastFridgeScan'
+  | 'geminiApiKey'
+  | 'hasDismissedGuide'
   | 'hydrate'
   | 'toggleDayClosed'
   | 'toggleSlotSkipped'
@@ -48,6 +51,8 @@ function buildInitialState(): Omit<
   | 'updatePreferences'
   | 'saveAiRecipe'
   | 'setLastFridgeScan'
+  | 'setGeminiApiKey'
+  | 'dismissGuide'
 > {
   const recipes = [...SEED_RECIPES];
   const userPreferences: UserPreferences = { ...DEFAULT_USER_PREFERENCES };
@@ -86,6 +91,8 @@ export interface VegeprepStoreState {
   userPreferences: UserPreferences;
   planGenerationSeed: number;
   lastFridgeScan: FridgeScanResult | null;
+  geminiApiKey: string;
+  hasDismissedGuide: boolean;
 
   hydrate: () => Promise<void>;
   toggleDayClosed: (date: string, reason?: string) => void;
@@ -110,6 +117,8 @@ export interface VegeprepStoreState {
   updatePreferences: (patch: Partial<UserPreferences>, regeneratePlan?: boolean) => void;
   saveAiRecipe: (recipe: Recipe) => Recipe;
   setLastFridgeScan: (scan: FridgeScanResult | null) => void;
+  setGeminiApiKey: (key: string) => void;
+  dismissGuide: () => void;
 }
 
 function persistSnapshot(state: VegeprepStoreState): void {
@@ -123,6 +132,8 @@ function persistSnapshot(state: VegeprepStoreState): void {
     preferenceStats: state.preferenceStats,
     userPreferences: state.userPreferences,
     planGenerationSeed: state.planGenerationSeed,
+    geminiApiKey: state.geminiApiKey || undefined,
+    hasDismissedGuide: state.hasDismissedGuide,
   };
   void repository.saveState(snapshot);
 }
@@ -163,6 +174,8 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
   isHydrated: false,
   syncProvider: repository.provider,
   lastFridgeScan: null,
+  geminiApiKey: '',
+  hasDismissedGuide: false,
 
   hydrate: async () => {
     const saved = await repository.loadState();
@@ -170,6 +183,10 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
       set({ isHydrated: true });
       persistSnapshot(get());
       return;
+    }
+
+    if (saved.geminiApiKey) {
+      setRuntimeGeminiApiKey(saved.geminiApiKey);
     }
 
     // Merge saved custom/AI recipes with latest curated seed recipes (preserving strict vegetarian guard)
@@ -219,6 +236,8 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
       preferenceStats,
       userPreferences: prefs,
       planGenerationSeed: saved.planGenerationSeed ?? 1,
+      geminiApiKey: saved.geminiApiKey ?? '',
+      hasDismissedGuide: Boolean(saved.hasDismissedGuide),
       isHydrated: true,
     });
   },
@@ -604,4 +623,22 @@ export const useVegeprepStore = create<VegeprepStoreState>((set, get) => ({
   },
 
   setLastFridgeScan: (scan) => set({ lastFridgeScan: scan }),
+
+  setGeminiApiKey: (key) => {
+    const trimmed = key.trim();
+    setRuntimeGeminiApiKey(trimmed);
+    set((state) => {
+      const next = { ...state, geminiApiKey: trimmed };
+      persistSnapshot(next);
+      return { geminiApiKey: trimmed };
+    });
+  },
+
+  dismissGuide: () => {
+    set((state) => {
+      const next = { ...state, hasDismissedGuide: true };
+      persistSnapshot(next);
+      return { hasDismissedGuide: true };
+    });
+  },
 }));

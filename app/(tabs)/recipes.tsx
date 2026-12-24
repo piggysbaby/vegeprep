@@ -22,8 +22,9 @@ import {
 } from 'lucide-react-native';
 import { colors, fonts, radii, shadows, spacing } from '../../src/theme/tokens';
 import { useVegeprepStore } from '../../src/store/useVegeprepStore';
-import { Recipe, SUPPORTED_CUISINES } from '../../src/types/models';
+import { MealType, Recipe, SUPPORTED_CUISINES } from '../../src/types/models';
 import { resolveRecipeImageSource } from '../../src/data/recipeImages';
+import { estimateRecipeCostAud, formatAud } from '../../src/data/colesPrices';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton, EmptyState } from '../../src/components/ui/Primitives';
 import { AiChefSheet, ScheduleRecipeSheet } from '../../src/components/recipes/RecipeModals';
@@ -37,8 +38,16 @@ type QuickFilter =
   | 'vegan'
   | 'gluten-free';
 
+const MEAL_TYPE_FILTERS: Array<{ id: 'all' | MealType; label: string }> = [
+  { id: 'all', label: 'All Meals' },
+  { id: 'breakfast', label: 'Breakfast' },
+  { id: 'lunch', label: 'Lunch' },
+  { id: 'dinner', label: 'Dinner' },
+  { id: 'snack', label: 'Snacks' },
+];
+
 const QUICK_FILTERS: Array<{ id: QuickFilter; label: string }> = [
-  { id: 'all', label: 'All Dishes' },
+  { id: 'all', label: 'All Styles' },
   { id: 'favorites', label: 'Favorites' },
   { id: 'high-protein', label: 'High-Protein' },
   { id: 'under-30-min', label: 'Under 30m' },
@@ -59,8 +68,10 @@ export default function RecipesScreen() {
   const assignRecipeToSlot = useVegeprepStore((s) => s.assignRecipeToSlot);
 
   const [query, setQuery] = useState('');
+  const [mealTypeFilter, setMealTypeFilter] = useState<'all' | MealType>('all');
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [selectedCuisine, setSelectedCuisine] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(24);
   const [aiChefOpen, setAiChefOpen] = useState(false);
   const [recipeToSchedule, setRecipeToSchedule] = useState<Recipe | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
@@ -73,6 +84,7 @@ export default function RecipesScreen() {
   const filteredRecipes = useMemo(() => {
     const q = query.trim().toLowerCase();
     return recipes.filter((r) => {
+      if (mealTypeFilter !== 'all' && !r.mealTypes.includes(mealTypeFilter)) return false;
       if (quickFilter === 'favorites' && !favoriteRecipeIds.includes(r.id)) return false;
       if (
         quickFilter !== 'all' &&
@@ -90,7 +102,12 @@ export default function RecipesScreen() {
         r.ingredients.some((i) => i.name.includes(q) || i.displayName.toLowerCase().includes(q))
       );
     });
-  }, [recipes, favoriteRecipeIds, quickFilter, selectedCuisine, query]);
+  }, [recipes, favoriteRecipeIds, mealTypeFilter, quickFilter, selectedCuisine, query]);
+
+  const displayedRecipes = useMemo(
+    () => filteredRecipes.slice(0, visibleLimit),
+    [filteredRecipes, visibleLimit]
+  );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -102,7 +119,9 @@ export default function RecipesScreen() {
         {/* Header */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>GLOBAL VEGETARIAN LIBRARY</Text>
+            <Text style={styles.kicker}>
+              {recipes.length} STRICTLY VEGETARIAN RECIPES
+            </Text>
             <Text style={styles.pageTitle}>Recipes</Text>
           </View>
           <EditorialButton
@@ -122,8 +141,11 @@ export default function RecipesScreen() {
           <Search size={17} color={colors.mutedText} />
           <TextInput
             value={query}
-            onChangeText={setQuery}
-            placeholder="Search tofu, lentils, Thai, sheet-pan..."
+            onChangeText={(val) => {
+              setQuery(val);
+              setVisibleLimit(24);
+            }}
+            placeholder="Search tofu, lentils, Thai, halloumi, soup..."
             placeholderTextColor={colors.mutedText}
             style={styles.searchInput}
           />
@@ -133,6 +155,32 @@ export default function RecipesScreen() {
             </Pressable>
           ) : null}
         </View>
+
+        {/* Meal Type Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+        >
+          {MEAL_TYPE_FILTERS.map((m) => {
+            const active = mealTypeFilter === m.id;
+            return (
+              <Pressable
+                key={m.id}
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setMealTypeFilter(m.id);
+                  setVisibleLimit(24);
+                }}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+              >
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                  {m.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         {/* Quick Dietary Filters */}
         <ScrollView
@@ -218,10 +266,11 @@ export default function RecipesScreen() {
           />
         ) : (
           <View style={{ gap: spacing.lg }}>
-            {filteredRecipes.map((recipe) => {
+            {displayedRecipes.map((recipe) => {
               const isFav = favoriteRecipeIds.includes(recipe.id);
               const stat = preferenceStats[recipe.id];
               const totalTime = recipe.prepTimeMinutes + recipe.cookTimeMinutes;
+              const colesEst = estimateRecipeCostAud(recipe);
 
               return (
                 <Pressable
@@ -236,7 +285,9 @@ export default function RecipesScreen() {
                     />
                     <View style={styles.photoTopOverlay}>
                       <View style={styles.cuisinePill}>
-                        <Text style={styles.cuisinePillText}>{recipe.cuisine}</Text>
+                        <Text style={styles.cuisinePillText}>
+                          {recipe.cuisine} · ~{formatAud(colesEst.perServingAud)}/serv
+                        </Text>
                       </View>
                       <Pressable
                         onPress={(e) => {
@@ -308,7 +359,7 @@ export default function RecipesScreen() {
 
                     <View style={styles.cardFooter}>
                       <Text style={styles.kcalText}>
-                        {recipe.nutritionPerServing.calories} kcal · {recipe.nutritionPerServing.fiberGrams}g fiber
+                        {recipe.nutritionPerServing.calories} kcal · Coles ~{formatAud(colesEst.perServingAud)}/serv
                       </Text>
                       <Pressable
                         onPress={(e) => {
@@ -326,6 +377,17 @@ export default function RecipesScreen() {
                 </Pressable>
               );
             })}
+
+            {filteredRecipes.length > displayedRecipes.length ? (
+              <EditorialButton
+                label={`Show More Recipes (${filteredRecipes.length - displayedRecipes.length} more)`}
+                variant="secondary"
+                onPress={() => {
+                  triggerSelectionHaptic();
+                  setVisibleLimit((prev) => prev + 24);
+                }}
+              />
+            ) : null}
           </View>
         )}
       </ScrollView>

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -13,6 +13,8 @@ import {
   Award,
   Clock,
   Cloud,
+  DollarSign,
+  KeyRound,
   Leaf,
   Minus,
   Plus,
@@ -25,21 +27,35 @@ import {
 import { colors, fonts, radii, shadows, spacing } from '../../src/theme/tokens';
 import { useVegeprepStore } from '../../src/store/useVegeprepStore';
 import { COMMON_ALLERGENS, Recipe } from '../../src/types/models';
+import { estimateGroceryItemColesAud, formatAud } from '../../src/data/colesPrices';
 import { countActiveLeftoverMeals } from '../../src/domain/leftoverEngine';
 import { isLiveGeminiConfigured } from '../../src/services/geminiService';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
 import { Badge, EditorialButton } from '../../src/components/ui/Primitives';
+import { GeminiSetupModal } from '../../src/components/ai/GeminiSetupModal';
 
 export default function InsightsScreen() {
   const router = useRouter();
   const weeklyPlan = useVegeprepStore((s) => s.weeklyPlan);
   const recipes = useVegeprepStore((s) => s.recipes);
+  const groceryItems = useVegeprepStore((s) => s.groceryItems);
   const preferenceStats = useVegeprepStore((s) => s.preferenceStats);
   const feedbackLog = useVegeprepStore((s) => s.feedbackLog);
   const userPreferences = useVegeprepStore((s) => s.userPreferences);
+  const geminiApiKey = useVegeprepStore((s) => s.geminiApiKey);
   const syncProvider = useVegeprepStore((s) => s.syncProvider);
   const updatePreferences = useVegeprepStore((s) => s.updatePreferences);
   const regenerateWeeklyPlan = useVegeprepStore((s) => s.regenerateWeeklyPlan);
+
+  const [apiSetupOpen, setApiSetupOpen] = useState(false);
+  const liveAiReady = Boolean(geminiApiKey) || isLiveGeminiConfigured();
+
+  const estWeeklyColesAud = useMemo(() => {
+    return groceryItems.reduce((sum, item) => {
+      if (item.alreadyHaveInPantry) return sum;
+      return sum + estimateGroceryItemColesAud(item).estimatedAud;
+    }, 0);
+  }, [groceryItems]);
 
   const recipeMap = useMemo(() => new Map<string, Recipe>(recipes.map((r) => [r.id, r])), [recipes]);
 
@@ -182,6 +198,58 @@ export default function InsightsScreen() {
               </Text>
             </View>
           </View>
+        </View>
+
+        {/* Coles Weekly Budget Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardTitle}>Coles Weekly Estimate</Text>
+            <Badge
+              label="AUD · Coles AU"
+              tone="emerald"
+              icon={<DollarSign size={11} color={colors.emeraldText} />}
+            />
+          </View>
+          <View style={styles.macroGrid}>
+            <MacroTile
+              label="Weekly Shop"
+              value={formatAud(estWeeklyColesAud)}
+              unit="est. checkout"
+              accent={colors.emeraldText}
+            />
+            <MacroTile
+              label="Per Meal"
+              value={formatAud(estWeeklyColesAud / Math.max(1, summary.activeMeals))}
+              unit={`${summary.activeMeals} meals`}
+              accent={colors.ink}
+            />
+          </View>
+        </View>
+
+        {/* Gemini AI & Nano Banana Setup Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardTitle}>Gemini AI & Nano Banana</Text>
+            <Badge
+              label={liveAiReady ? 'Connected' : 'Setup Needed'}
+              tone={liveAiReady ? 'emerald' : 'terracotta'}
+              icon={<Sparkles size={11} color={liveAiReady ? colors.emeraldText : colors.terracottaDark} />}
+            />
+          </View>
+          <Text style={styles.cardSub}>
+            {liveAiReady
+              ? 'Live Fridge Photo Vision, Nano Banana dish photography & Recipe Q&A are active.'
+              : 'Add your free Google AI Studio key to unlock live fridge scanning, Nano Banana dish photos, and live Recipe Q&A.'}
+          </Text>
+          <EditorialButton
+            label={liveAiReady ? 'Manage Gemini API Key' : 'Connect Gemini API Key'}
+            variant={liveAiReady ? 'secondary' : 'primary'}
+            icon={<KeyRound size={15} color={liveAiReady ? colors.ink : colors.surface} />}
+            onPress={() => {
+              triggerSelectionHaptic();
+              setApiSetupOpen(true);
+            }}
+          />
         </View>
 
         {/* Dietary & Household Controls */}
@@ -439,7 +507,7 @@ export default function InsightsScreen() {
             <Text style={styles.statusText}>
               Gemini AI:{' '}
               <Text style={styles.statusBold}>
-                {isLiveGeminiConfigured() ? 'LIVE (Helium + Nano Banana)' : 'OFFLINE SMART MODE'}
+                {liveAiReady ? 'LIVE (Helium + Nano Banana)' : 'OFFLINE SMART MODE'}
               </Text>
             </Text>
           </View>
@@ -451,6 +519,8 @@ export default function InsightsScreen() {
           </View>
         </View>
       </ScrollView>
+
+      <GeminiSetupModal visible={apiSetupOpen} onClose={() => setApiSetupOpen(false)} />
     </SafeAreaView>
   );
 }

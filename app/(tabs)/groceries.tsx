@@ -29,8 +29,13 @@ import {
   GroceryCategory,
   GroceryItem,
 } from '../../src/types/models';
+import { estimateGroceryItemColesAud, formatAud } from '../../src/data/colesPrices';
 import { formatQuantity } from '../../src/domain/unitNormalizer';
-import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from '../../src/services/haptics';
+import {
+  triggerLightHaptic,
+  triggerSelectionHaptic,
+  triggerSuccessHaptic,
+} from '../../src/services/haptics';
 import {
   Badge,
   BottomSheetModal,
@@ -54,7 +59,6 @@ export default function GroceriesScreen() {
   const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({});
   const [addModalOpen, setAddModalOpen] = useState(false);
 
-  // Manual item form state
   const [itemName, setItemName] = useState('');
   const [itemQty, setItemQty] = useState('1');
   const [itemUnit, setItemUnit] = useState('whole');
@@ -65,39 +69,78 @@ export default function GroceriesScreen() {
     return groceryItems.filter((item) => item.isManualItem || !item.isPantryStaple);
   }, [groceryItems, userPreferences.hidePantryStaplesInGroceries]);
 
+  const pricedItems = useMemo(() => {
+    return visibleItems.map((item) => {
+      const price = estimateGroceryItemColesAud(item);
+      return { item, estimatedAud: price.estimatedAud, shelfLabel: price.shelfLabel };
+    });
+  }, [visibleItems]);
+
   const groupedByAisle = useMemo(() => {
-    const groups: Array<{ category: GroceryCategory; items: GroceryItem[] }> = [];
+    const groups: Array<{
+      category: GroceryCategory;
+      items: typeof pricedItems;
+      aisleAud: number;
+    }> = [];
     for (const category of GROCERY_AISLE_ORDER) {
-      const items = visibleItems.filter((i) => i.category === category);
+      const items = pricedItems.filter((entry) => entry.item.category === category);
       if (items.length > 0) {
-        groups.push({ category, items });
+        const aisleAud = items.reduce(
+          (sum, e) => (e.item.alreadyHaveInPantry ? sum : sum + e.estimatedAud),
+          0
+        );
+        groups.push({ category, items, aisleAud });
       }
     }
     return groups;
-  }, [visibleItems]);
+  }, [pricedItems]);
 
   const stats = useMemo(() => {
-    const total = visibleItems.length;
-    const completed = visibleItems.filter((i) => i.checked || i.alreadyHaveInPantry).length;
+    const total = pricedItems.length;
+    const completed = pricedItems.filter(
+      (e) => e.item.checked || e.item.alreadyHaveInPantry
+    ).length;
+    const totalColesAud = pricedItems.reduce(
+      (sum, e) => (e.item.alreadyHaveInPantry ? sum : sum + e.estimatedAud),
+      0
+    );
+    const remainingColesAud = pricedItems.reduce(
+      (sum, e) => (e.item.checked || e.item.alreadyHaveInPantry ? sum : sum + e.estimatedAud),
+      0
+    );
     const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-    return { total, completed, remaining: total - completed, pct };
-  }, [visibleItems]);
+    return {
+      total,
+      completed,
+      remaining: total - completed,
+      pct,
+      totalColesAud,
+      remainingColesAud,
+    };
+  }, [pricedItems]);
 
   const handleShareList = async () => {
-    const lines: string[] = ['vegeprep Weekly Vegetarian Grocery List', ''];
+    const lines: string[] = [
+      `vegeprep Weekly Coles List (~${formatAud(stats.remainingColesAud)} AUD est.)`,
+      '',
+    ];
     for (const group of groupedByAisle) {
-      const toBuy = group.items.filter((i) => !i.checked && !i.alreadyHaveInPantry);
+      const toBuy = group.items.filter(
+        (e) => !e.item.checked && !e.item.alreadyHaveInPantry
+      );
       if (toBuy.length === 0) continue;
       lines.push(`— ${group.category} —`);
-      for (const item of toBuy) {
-        lines.push(`• ${item.displayName}: ${formatQuantity(item.totalQuantity, item.unit)}`);
+      for (const { item, estimatedAud } of toBuy) {
+        lines.push(
+          `• ${item.displayName}: ${formatQuantity(item.totalQuantity, item.unit)} (~${formatAud(estimatedAud)})`
+        );
       }
       lines.push('');
     }
     try {
       await Share.share({ message: lines.join('\n') });
     } catch {
-      // Ignore user cancel
+      // Ignore cancel
     }
   };
 
@@ -125,7 +168,7 @@ export default function GroceriesScreen() {
         {/* Header */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>AUTO-SYNCED FROM WEEKLY PLAN</Text>
+            <Text style={styles.kicker}>COLES AU ESTIMATE · AUTO-SYNCED</Text>
             <Text style={styles.pageTitle}>Groceries</Text>
           </View>
           <View style={styles.headerActions}>
@@ -149,26 +192,31 @@ export default function GroceriesScreen() {
           </View>
         </View>
 
-        {/* Cart Progress Card */}
+        {/* Coles Budget & Cart Progress Card */}
         <View style={styles.progressCard}>
-          <View style={styles.progressTop}>
-            <View>
-              <Text style={styles.progressTitle}>
-                {stats.remaining === 0 && stats.total > 0
-                  ? 'All stocked for the week!'
-                  : `${stats.remaining} items to pick up`}
-              </Text>
+          <View style={styles.colesHeroRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.colesKicker}>EST. COLES CHECKOUT (AUD)</Text>
+              <Text style={styles.colesTotal}>{formatAud(stats.totalColesAud)}</Text>
               <Text style={styles.progressSub}>
-                {stats.completed} of {stats.total} checked or in pantry · Scaled for{' '}
-                {userPreferences.householdSize}{' '}
-                {userPreferences.householdSize === 1 ? 'person' : 'people'}
+                {formatAud(stats.remainingColesAud)} left to buy · {stats.remaining} of{' '}
+                {stats.total} items remaining
               </Text>
             </View>
-            <Text style={styles.progressPct}>{stats.pct}%</Text>
+            <View style={styles.pctBadge}>
+              <Text style={styles.progressPct}>{stats.pct}%</Text>
+              <Text style={styles.pctSub}>done</Text>
+            </View>
           </View>
+
           <View style={styles.progressTrack}>
             <View style={[styles.progressFill, { width: `${stats.pct}%` }]} />
           </View>
+
+          <Text style={styles.helperHint}>
+            Tap any item to see which meals use it & its Coles shelf price. Tap “Have” if it’s
+            already in your kitchen to subtract it from your total.
+          </Text>
 
           <View style={styles.toolbarRow}>
             <Pressable
@@ -195,8 +243,8 @@ export default function GroceriesScreen() {
                 ]}
               >
                 {userPreferences.hidePantryStaplesInGroceries
-                  ? 'Pantry Staples Hidden'
-                  : 'Hide Pantry Staples'}
+                  ? 'Oils & Spices Hidden'
+                  : 'Hide Oils & Spices'}
               </Text>
             </Pressable>
 
@@ -219,8 +267,8 @@ export default function GroceriesScreen() {
         {groupedByAisle.length === 0 ? (
           <EmptyState
             icon={<ShoppingBasket size={24} color={colors.sage} />}
-            title="Your grocery basket is empty"
-            subtitle="All days are currently closed or no active cook meals are scheduled. Reopen a day on the Plan tab or add manual items."
+            title="Your Coles basket is empty"
+            subtitle="All days are currently closed or no active meals are scheduled. Reopen a day on the Plan tab or add manual items."
             action={
               <EditorialButton
                 label="Add Manual Item"
@@ -231,10 +279,10 @@ export default function GroceriesScreen() {
           />
         ) : (
           <View style={{ gap: spacing.md }}>
-            {groupedByAisle.map(({ category, items }) => {
+            {groupedByAisle.map(({ category, items, aisleAud }) => {
               const collapsed = Boolean(collapsedAisles[category]);
               const remainingInAisle = items.filter(
-                (i) => !i.checked && !i.alreadyHaveInPantry
+                (e) => !e.item.checked && !e.item.alreadyHaveInPantry
               ).length;
 
               return (
@@ -254,25 +302,25 @@ export default function GroceriesScreen() {
                       )}
                       <Text style={styles.aisleTitle}>{category}</Text>
                     </View>
-                    <Badge
-                      label={remainingInAisle === 0 ? 'Done' : `${remainingInAisle} left`}
-                      tone={remainingInAisle === 0 ? 'emerald' : 'stone'}
-                    />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.aislePrice}>{formatAud(aisleAud)}</Text>
+                      <Badge
+                        label={remainingInAisle === 0 ? 'Done' : `${remainingInAisle} left`}
+                        tone={remainingInAisle === 0 ? 'emerald' : 'stone'}
+                      />
+                    </View>
                   </Pressable>
 
                   {!collapsed ? (
                     <View style={styles.aisleList}>
-                      {items.map((item, idx) => {
+                      {items.map(({ item, estimatedAud, shelfLabel }, idx) => {
                         const isDone = item.checked || item.alreadyHaveInPantry;
                         const expanded = Boolean(expandedItemIds[item.id]);
 
                         return (
                           <View
                             key={item.id}
-                            style={[
-                              styles.itemWrap,
-                              idx > 0 && styles.itemDivider,
-                            ]}
+                            style={[styles.itemWrap, idx > 0 && styles.itemDivider]}
                           >
                             <View style={styles.itemRow}>
                               <Pressable
@@ -284,7 +332,9 @@ export default function GroceriesScreen() {
                                 accessibilityRole="checkbox"
                                 accessibilityState={{ checked: isDone }}
                               >
-                                {isDone ? <Check size={14} color={colors.surface} strokeWidth={3} /> : null}
+                                {isDone ? (
+                                  <Check size={14} color={colors.surface} strokeWidth={3} />
+                                ) : null}
                               </Pressable>
 
                               <Pressable
@@ -303,9 +353,14 @@ export default function GroceriesScreen() {
                                   >
                                     {item.displayName}
                                   </Text>
-                                  {item.isPantryStaple ? (
-                                    <Text style={styles.stapleTag}>Pantry</Text>
-                                  ) : null}
+                                  <Text
+                                    style={[
+                                      styles.itemPriceTag,
+                                      item.alreadyHaveInPantry && styles.itemNameDone,
+                                    ]}
+                                  >
+                                    ~{formatAud(estimatedAud)}
+                                  </Text>
                                 </View>
                                 <Text style={styles.itemQty}>
                                   {formatQuantity(item.totalQuantity, item.unit)}
@@ -338,7 +393,7 @@ export default function GroceriesScreen() {
                                     styles.pantryBtn,
                                     item.alreadyHaveInPantry && styles.pantryBtnActive,
                                   ]}
-                                  accessibilityLabel="Mark as already in pantry"
+                                  accessibilityLabel="Mark as already have at home"
                                 >
                                   <Home
                                     size={13}
@@ -352,15 +407,15 @@ export default function GroceriesScreen() {
                                       item.alreadyHaveInPantry && { color: colors.sage },
                                     ]}
                                   >
-                                    {item.alreadyHaveInPantry ? 'Have' : 'Pantry'}
+                                    {item.alreadyHaveInPantry ? 'At Home' : 'Have'}
                                   </Text>
                                 </Pressable>
                               )}
                             </View>
 
-                            {/* Expandable recipe provenance */}
-                            {expanded && item.sourceRecipes.length > 0 ? (
+                            {expanded ? (
                               <View style={styles.provenanceBox}>
+                                <Text style={styles.shelfPriceLine}>Coles shelf ref: {shelfLabel}</Text>
                                 {item.sourceRecipes.map((src, sIdx) => (
                                   <Text
                                     key={`${src.recipeId}-${src.dayOfWeek}-${sIdx}`}
@@ -415,7 +470,11 @@ export default function GroceriesScreen() {
             </View>
             <View style={{ flex: 1, gap: 6 }}>
               <Text style={styles.formLabel}>Unit</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6 }}
+              >
                 {MANUAL_UNITS.map((u) => {
                   const active = itemUnit === u;
                   return (
@@ -519,18 +578,26 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
-    gap: 12,
+    gap: 11,
     ...shadows.card,
   },
-  progressTop: {
+  colesHeroRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
   },
-  progressTitle: {
-    fontFamily: fonts.editorialSemi,
-    fontSize: 18,
+  colesKicker: {
+    fontFamily: fonts.sansBold,
+    fontSize: 10,
+    letterSpacing: 0.9,
+    color: colors.emeraldText,
+  },
+  colesTotal: {
+    fontFamily: fonts.editorial,
+    fontSize: 28,
     color: colors.ink,
+    marginTop: 1,
   },
   progressSub: {
     fontFamily: fonts.sans,
@@ -538,10 +605,22 @@ const styles = StyleSheet.create({
     color: colors.mutedText,
     marginTop: 2,
   },
+  pctBadge: {
+    backgroundColor: colors.sageTint,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: radii.md,
+    alignItems: 'center',
+  },
   progressPct: {
     fontFamily: fonts.sansBold,
-    fontSize: 20,
+    fontSize: 18,
     color: colors.sage,
+  },
+  pctSub: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 10.5,
+    color: colors.sageDark,
   },
   progressTrack: {
     height: 7,
@@ -553,6 +632,12 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 4,
     backgroundColor: colors.sage,
+  },
+  helperHint: {
+    fontFamily: fonts.sans,
+    fontSize: 11.5,
+    color: colors.mutedText,
+    lineHeight: 16,
   },
   toolbarRow: {
     flexDirection: 'row',
@@ -606,6 +691,11 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     color: colors.ink,
   },
+  aislePrice: {
+    fontFamily: fonts.sansBold,
+    fontSize: 12.5,
+    color: colors.emeraldText,
+  },
   aisleList: {
     paddingHorizontal: spacing.md,
   },
@@ -640,29 +730,27 @@ const styles = StyleSheet.create({
   itemTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 6,
   },
   itemName: {
+    flex: 1,
     fontFamily: fonts.sansSemi,
     fontSize: 14.5,
     color: colors.ink,
+  },
+  itemPriceTag: {
+    fontFamily: fonts.sansBold,
+    fontSize: 12.5,
+    color: colors.emeraldText,
   },
   itemNameDone: {
     color: colors.mutedText,
     textDecorationLine: 'line-through',
   },
-  stapleTag: {
-    fontFamily: fonts.sansMedium,
-    fontSize: 10,
-    color: colors.mutedText,
-    backgroundColor: colors.stoneLight,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
   itemQty: {
     fontFamily: fonts.sansMedium,
-    fontSize: 12.5,
+    fontSize: 12,
     color: colors.mutedText,
     marginTop: 2,
   },
@@ -695,6 +783,12 @@ const styles = StyleSheet.create({
     borderLeftWidth: 2,
     borderLeftColor: colors.sageSoft,
     gap: 4,
+  },
+  shelfPriceLine: {
+    fontFamily: fonts.sansBold,
+    fontSize: 11.5,
+    color: colors.emeraldText,
+    marginBottom: 2,
   },
   provenanceLine: {
     fontFamily: fonts.sans,

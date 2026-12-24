@@ -17,6 +17,8 @@ export interface PersistedAppState {
   preferenceStats: Record<string, RecipePreferenceStats>;
   userPreferences: UserPreferences;
   planGenerationSeed: number;
+  geminiApiKey?: string;
+  hasDismissedGuide?: boolean;
 }
 
 export type SyncProvider = 'local' | 'firebase' | 'supabase';
